@@ -53,6 +53,7 @@ export function SalesPageClient() {
 
   const [historyFrom, setHistoryFrom] = useState("");
   const [historyTo, setHistoryTo] = useState("");
+  const [methodFilter, setMethodFilter] = useState<PaymentMethod | "todos" | "sin">("todos");
 
   async function load() {
     setLoading(true);
@@ -85,6 +86,13 @@ export function SalesPageClient() {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [historyFrom, historyTo]);
+
+  const filteredSales = useMemo(() => {
+    if (methodFilter === "todos") return sales;
+    if (methodFilter === "sin") return sales.filter((s) => !s.payment_method);
+    return sales.filter((s) => s.payment_method === methodFilter);
+  }, [sales, methodFilter]);
+  const filteredTotal = filteredSales.reduce((sum, s) => sum + s.total_cents, 0);
 
   const q = query.trim().toLowerCase();
   const searchResults = q
@@ -486,6 +494,37 @@ export function SalesPageClient() {
             </div>
           </div>
 
+          <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Filtrar por método de pago">
+            {[
+              { id: "todos" as const, label: "Todos" },
+              ...PAYMENT_METHODS,
+              { id: "sin" as const, label: "Sin registrar" },
+            ].map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setMethodFilter(m.id)}
+                aria-pressed={methodFilter === m.id}
+                className={cn(
+                  "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                  methodFilter === m.id
+                    ? "border-accent bg-accent-50 text-accent-700 dark:bg-accent/15 dark:text-accent-400"
+                    : "border-line text-ink-muted hover:bg-bg dark:border-line-dark dark:text-ink-dark-muted dark:hover:bg-white/5"
+                )}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+          {methodFilter !== "todos" && !loading && !error && (
+            <p className="mt-2 text-xs text-ink-muted dark:text-ink-dark-muted">
+              {filteredSales.length} {filteredSales.length === 1 ? "venta" : "ventas"} · Total{" "}
+              <span className="font-mono font-semibold text-ink dark:text-ink-dark">
+                {formatCurrency(filteredTotal)}
+              </span>
+            </p>
+          )}
+
           {loading ? (
             <div className="mt-3">
               {Array.from({ length: 4 }).map((_, i) => (
@@ -494,19 +533,27 @@ export function SalesPageClient() {
             </div>
           ) : error ? (
             <ErrorState message="No pudimos cargar tus ventas." onRetry={load} />
-          ) : sales.length === 0 ? (
+          ) : filteredSales.length === 0 ? (
             <EmptyState
               icon={<IconCart width={22} height={22} />}
-              title={historyFrom || historyTo ? "Sin ventas en ese rango" : "Sin ventas todavía"}
+              title={
+                methodFilter !== "todos"
+                  ? "Sin ventas con ese método de pago"
+                  : historyFrom || historyTo
+                    ? "Sin ventas en ese rango"
+                    : "Sin ventas todavía"
+              }
               description={
-                historyFrom || historyTo
-                  ? "Prueba con otro rango de fechas."
-                  : "Registra tu primera venta desde el carrito de la izquierda."
+                methodFilter !== "todos"
+                  ? "Prueba con otro método o cambia el rango de fechas."
+                  : historyFrom || historyTo
+                    ? "Prueba con otro rango de fechas."
+                    : "Registra tu primera venta desde el carrito de la izquierda."
               }
             />
           ) : (
             <ul className="mt-3 divide-y divide-line dark:divide-line-dark">
-              {sales.map((s) => {
+              {filteredSales.map((s) => {
                 const items = s.sale_items ?? [];
                 const summary = items.map((i) => `${i.quantity}× ${i.product_name}`).join(", ");
                 const profit = items.reduce(
