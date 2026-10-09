@@ -26,6 +26,24 @@ interface CartLine {
   maxStock: number | null; // null = sin límite (personalizado)
 }
 
+/** "YYYY-MM" del mes actual, en hora local. */
+function currentMonth() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function shiftMonth(value: string, delta: number) {
+  const [y, m] = value.split("-").map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function monthLabel(value: string) {
+  const [y, m] = value.split("-").map(Number);
+  const label = new Date(y, m - 1, 1).toLocaleDateString("es-CO", { month: "long", year: "numeric" });
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
 export function SalesPageClient() {
   const supabase = createClient();
   const { toast } = useToast();
@@ -51,24 +69,22 @@ export function SalesPageClient() {
   const [customCost, setCustomCost] = useState("");
   const [customQty, setCustomQty] = useState("1");
 
-  const [historyFrom, setHistoryFrom] = useState("");
-  const [historyTo, setHistoryTo] = useState("");
+  const [month, setMonth] = useState(currentMonth);
+  const isCurrentMonth = month === currentMonth();
   const [methodFilter, setMethodFilter] = useState<PaymentMethod | "todos" | "sin">("todos");
 
   async function load() {
     setLoading(true);
     setError(false);
-    const hasDateFilter = historyFrom || historyTo;
-
-    let salesQuery = supabase
+    // Límites del mes en hora local (Colombia), convertidos a instantes UTC.
+    const [y, m] = month.split("-").map(Number);
+    const salesQuery = supabase
       .from("sales")
       .select("*, sale_items(*)")
-      .order("created_at", { ascending: false });
-    if (historyFrom) salesQuery = salesQuery.gte("created_at", `${historyFrom}T00:00:00`);
-    if (historyTo) salesQuery = salesQuery.lte("created_at", `${historyTo}T23:59:59`);
-    // Without a date filter, cap to the most recent 50 for a fast default
-    // view; with one, raise the cap since the date range already bounds it.
-    salesQuery = salesQuery.limit(hasDateFilter ? 500 : 50);
+      .gte("created_at", new Date(y, m - 1, 1).toISOString())
+      .lt("created_at", new Date(y, m, 1).toISOString())
+      .order("created_at", { ascending: false })
+      .limit(1000);
 
     const [productsRes, salesRes] = await Promise.all([
       supabase.from("inventory_products").select("*").order("name"),
@@ -85,7 +101,7 @@ export function SalesPageClient() {
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [historyFrom, historyTo]);
+  }, [month]);
 
   const filteredSales = useMemo(() => {
     if (methodFilter === "todos") return sales;
@@ -462,33 +478,36 @@ export function SalesPageClient() {
         <Card className="p-5 lg:col-span-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-base font-semibold text-ink dark:text-ink-dark">
-              Historial {historyFrom || historyTo ? "" : "reciente"}
+              Historial
             </h2>
             <div className="flex items-center gap-1.5">
-              <Input
-                type="date"
-                value={historyFrom}
-                onChange={(e) => setHistoryFrom(e.target.value)}
-                aria-label="Desde"
-                className="w-[9.5rem] text-xs"
-              />
-              <span className="text-xs text-ink-muted dark:text-ink-dark-muted">–</span>
-              <Input
-                type="date"
-                value={historyTo}
-                onChange={(e) => setHistoryTo(e.target.value)}
-                aria-label="Hasta"
-                className="w-[9.5rem] text-xs"
-              />
-              {(historyFrom || historyTo) && (
+              <button
+                type="button"
+                onClick={() => setMonth((cur) => shiftMonth(cur, -1))}
+                aria-label="Mes anterior"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-ink-muted hover:bg-bg dark:border-line-dark dark:hover:bg-white/5"
+              >
+                ‹
+              </button>
+              <span className="min-w-[8.5rem] text-center text-sm font-medium text-ink dark:text-ink-dark">
+                {monthLabel(month)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setMonth((cur) => shiftMonth(cur, 1))}
+                disabled={isCurrentMonth}
+                aria-label="Mes siguiente"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-ink-muted hover:bg-bg disabled:cursor-not-allowed disabled:opacity-30 dark:border-line-dark dark:hover:bg-white/5"
+              >
+                ›
+              </button>
+              {!isCurrentMonth && (
                 <button
-                  onClick={() => {
-                    setHistoryFrom("");
-                    setHistoryTo("");
-                  }}
-                  className="text-xs font-medium text-accent hover:underline"
+                  type="button"
+                  onClick={() => setMonth(currentMonth())}
+                  className="ml-1 text-xs font-medium text-accent hover:underline"
                 >
-                  Limpiar
+                  Este mes
                 </button>
               )}
             </div>
@@ -516,9 +535,11 @@ export function SalesPageClient() {
               </button>
             ))}
           </div>
-          {methodFilter !== "todos" && !loading && !error && (
+          {!loading && !error && (
             <p className="mt-2 text-xs text-ink-muted dark:text-ink-dark-muted">
-              {filteredSales.length} {filteredSales.length === 1 ? "venta" : "ventas"} · Total{" "}
+              {methodFilter === "todos" ? "Entró en " : "Entró por este método en "}
+              {monthLabel(month)}: {filteredSales.length}{" "}
+              {filteredSales.length === 1 ? "venta" : "ventas"} · Total{" "}
               <span className="font-mono font-semibold text-ink dark:text-ink-dark">
                 {formatCurrency(filteredTotal)}
               </span>
@@ -539,16 +560,16 @@ export function SalesPageClient() {
               title={
                 methodFilter !== "todos"
                   ? "Sin ventas con ese método de pago"
-                  : historyFrom || historyTo
-                    ? "Sin ventas en ese rango"
-                    : "Sin ventas todavía"
+                  : isCurrentMonth
+                    ? "Sin ventas este mes todavía"
+                    : "Sin ventas en ese mes"
               }
               description={
                 methodFilter !== "todos"
-                  ? "Prueba con otro método o cambia el rango de fechas."
-                  : historyFrom || historyTo
-                    ? "Prueba con otro rango de fechas."
-                    : "Registra tu primera venta desde el carrito de la izquierda."
+                  ? "Prueba con otro método o cambia de mes."
+                  : isCurrentMonth
+                    ? "Registra una venta desde el carrito de la izquierda."
+                    : "Prueba con otro mes."
               }
             />
           ) : (
