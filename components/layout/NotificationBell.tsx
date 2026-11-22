@@ -70,7 +70,7 @@ export function NotificationBell() {
         key: "balance",
         label: "Órdenes con saldo pendiente",
         count: withBalance.length,
-        href: "/orders",
+        href: "/orders?saldo=pendiente",
         icon: <IconDeal width={16} height={16} />,
         tone: "danger",
       });

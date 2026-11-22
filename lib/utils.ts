@@ -14,6 +14,10 @@ export function formatCurrency(cents: number, currency = "COP") {
   }).format(cents / 100);
 }
 
+export function getOrderBalance(order: { total_cents: number; paid_cents: number }) {
+  return Math.max(0, order.total_cents - order.paid_cents);
+}
+
 export function formatDate(iso: string) {
   return new Intl.DateTimeFormat("es-CO", {
     day: "2-digit",

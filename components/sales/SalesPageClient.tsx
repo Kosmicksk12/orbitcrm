@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { readAllRows } from "@/lib/supabase/readAllRows";
 import { useShop } from "@/components/shop/ShopContext";
 import { useToast } from "@/components/ui/Toaster";
 import { useWriteGuard } from "@/hooks/useWriteGuard";
@@ -9,11 +10,12 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Field";
 import { Card, Badge } from "@/components/ui/Primitives";
-import { EmptyState, ErrorState, Skeleton, SkeletonRow } from "@/components/ui/States";
+import { EmptyState, ErrorState, SkeletonRow } from "@/components/ui/States";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { IconBox, IconCart, IconEdit, IconPlus, IconSearch, IconTrash } from "@/components/ui/Icons";
 import { PAYMENT_METHODS, type InventoryProduct, type PaymentMethod, type Sale } from "@/lib/types";
 import { cn, formatCurrency, formatDateTime } from "@/lib/utils";
+import { reportMonthKey, reportRange, shiftReportMonth } from "@/lib/reportingPeriod";
 import { EditSaleModal, type EditSalePayload } from "./EditSaleModal";
 
 interface CartLine {
@@ -26,17 +28,7 @@ interface CartLine {
   maxStock: number | null; // null = sin límite (personalizado)
 }
 
-/** "YYYY-MM" del mes actual, en hora local. */
-function currentMonth() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-
-function shiftMonth(value: string, delta: number) {
-  const [y, m] = value.split("-").map(Number);
-  const d = new Date(y, m - 1 + delta, 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
+const EMPTY_SALES: Sale[] = [];
 
 function monthLabel(value: string) {
   const [y, m] = value.split("-").map(Number);
@@ -51,10 +43,6 @@ export function SalesPageClient() {
   const { readOnly } = useWriteGuard();
 
   const [products, setProducts] = useState<InventoryProduct[]>([]);
-  const [sales, setSales] = useState<Sale[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-
   const [query, setQuery] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
   const [clientName, setClientName] = useState("");
@@ -69,39 +57,38 @@ export function SalesPageClient() {
   const [customCost, setCustomCost] = useState("");
   const [customQty, setCustomQty] = useState("1");
 
-  const [month, setMonth] = useState(currentMonth);
-  const isCurrentMonth = month === currentMonth();
+  const [month, setMonth] = useState(() => reportMonthKey());
+  const isCurrentMonth = month === reportMonthKey();
   const [methodFilter, setMethodFilter] = useState<PaymentMethod | "todos" | "sin">("todos");
+  const [refreshCount, setRefreshCount] = useState(0);
+  const [history, setHistory] = useState<{ month: string; refreshCount: number; sales: Sale[]; error: boolean } | null>(null);
+  const loading = history?.month !== month || history.refreshCount !== refreshCount;
+  const error = history?.error ?? false;
+  const sales = history?.sales ?? EMPTY_SALES;
 
-  async function load() {
-    setLoading(true);
-    setError(false);
-    // Límites del mes en hora local (Colombia), convertidos a instantes UTC.
-    const [y, m] = month.split("-").map(Number);
-    const salesQuery = supabase
-      .from("sales")
-      .select("*, sale_items(*)")
-      .gte("created_at", new Date(y, m - 1, 1).toISOString())
-      .lt("created_at", new Date(y, m, 1).toISOString())
-      .order("created_at", { ascending: false })
-      .limit(1000);
-
-    const [productsRes, salesRes] = await Promise.all([
-      supabase.from("inventory_products").select("*").order("name"),
-      salesQuery,
-    ]);
-
-    if (!productsRes.error) setProducts((productsRes.data ?? []) as InventoryProduct[]);
-    if (!salesRes.error) setSales((salesRes.data ?? []) as Sale[]);
-    else setError(true);
-
-    setLoading(false);
+  function refreshSales() {
+    setRefreshCount((count) => count + 1);
   }
 
   useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [month]);
+    const controller = new AbortController();
+    async function load() {
+      const { start, end } = reportRange(month);
+      const [productsRes, salesRes] = await Promise.all([
+        supabase.from("inventory_products").select("*").order("name").abortSignal(controller.signal),
+        readAllRows<Sale>((from, to) => supabase.from("sales").select("*, sale_items(*)")
+          .gte("created_at", start).lt("created_at", end)
+          .order("created_at", { ascending: false }).order("id", { ascending: false })
+          .range(from, to).abortSignal(controller.signal)),
+      ]);
+
+      if (controller.signal.aborted) return;
+      if (!productsRes.error) setProducts((productsRes.data ?? []) as InventoryProduct[]);
+      setHistory({ month, refreshCount, sales: salesRes.data ?? [], error: Boolean(salesRes.error) });
+    }
+    void load();
+    return () => controller.abort();
+  }, [month, refreshCount, supabase]);
 
   const filteredSales = useMemo(() => {
     if (methodFilter === "todos") return sales;
@@ -109,6 +96,29 @@ export function SalesPageClient() {
     return sales.filter((s) => s.payment_method === methodFilter);
   }, [sales, methodFilter]);
   const filteredTotal = filteredSales.reduce((sum, s) => sum + s.total_cents, 0);
+  const topProducts = useMemo(() => {
+    const catalog = new Map(products.map((product) => [product.id, product]));
+    const byProduct = new Map<string, { key: string; name: string; detail: string; units: number }>();
+    for (const sale of filteredSales) {
+      for (const item of sale.sale_items ?? []) {
+        const name = item.product_name.trim() || "Producto sin nombre";
+        const key = item.product_id
+          ? `inventory:${item.product_id}`
+          : `custom:${name.normalize("NFC").replace(/\s+/g, " ").toLocaleLowerCase("es-CO")}`;
+        const existing = byProduct.get(key);
+        if (existing) {
+          existing.units += item.quantity;
+        } else {
+          const product = item.product_id ? catalog.get(item.product_id) : undefined;
+          const detail = [product?.brand, product?.detail].filter(Boolean).join(" · ");
+          byProduct.set(key, { key, name, detail, units: item.quantity });
+        }
+      }
+    }
+    return [...byProduct.values()]
+      .sort((a, b) => b.units - a.units || a.name.localeCompare(b.name, "es-CO"))
+      .slice(0, 3);
+  }, [filteredSales, products]);
 
   const q = query.trim().toLowerCase();
   const searchResults = q
@@ -217,7 +227,7 @@ export function SalesPageClient() {
     setCart([]);
     setClientName("");
     setPaymentMethod("");
-    load();
+    refreshSales();
   }
 
   async function handleDeleteSale() {
@@ -227,8 +237,7 @@ export function SalesPageClient() {
       toast({ title: "No se pudo eliminar", description: err.message, variant: "danger" });
     } else {
       toast({ title: "Venta eliminada", description: "El stock de sus productos ya se repuso.", variant: "success" });
-      setSales((prev) => prev.filter((s) => s.id !== deleting.id));
-      load(); // refresca stock en el buscador de productos
+      refreshSales();
     }
     setDeleting(null);
   }
@@ -247,7 +256,7 @@ export function SalesPageClient() {
     }
     toast({ title: "Venta actualizada", variant: "success" });
     setEditingSale(null);
-    load();
+    refreshSales();
   }
 
   return (
@@ -480,10 +489,11 @@ export function SalesPageClient() {
             <h2 className="font-display text-base font-semibold text-ink dark:text-ink-dark">
               Historial
             </h2>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setMonth((cur) => shiftMonth(cur, -1))}
+                onClick={() => setMonth((cur) => shiftReportMonth(cur, -1))}
+                disabled={month === "0001-01"}
                 aria-label="Mes anterior"
                 className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-ink-muted hover:bg-bg dark:border-line-dark dark:hover:bg-white/5"
               >
@@ -494,7 +504,7 @@ export function SalesPageClient() {
               </span>
               <button
                 type="button"
-                onClick={() => setMonth((cur) => shiftMonth(cur, 1))}
+                onClick={() => setMonth((cur) => shiftReportMonth(cur, 1))}
                 disabled={isCurrentMonth}
                 aria-label="Mes siguiente"
                 className="flex h-8 w-8 items-center justify-center rounded-lg border border-line text-ink-muted hover:bg-bg disabled:cursor-not-allowed disabled:opacity-30 dark:border-line-dark dark:hover:bg-white/5"
@@ -504,7 +514,7 @@ export function SalesPageClient() {
               {!isCurrentMonth && (
                 <button
                   type="button"
-                  onClick={() => setMonth(currentMonth())}
+                  onClick={() => setMonth(reportMonthKey())}
                   className="ml-1 text-xs font-medium text-accent hover:underline"
                 >
                   Este mes
@@ -546,6 +556,27 @@ export function SalesPageClient() {
             </p>
           )}
 
+          {!loading && !error && topProducts.length > 0 && (
+            <section aria-labelledby="top-products-title" className="mt-3 rounded-xl border border-line bg-bg/60 p-3 dark:border-line-dark dark:bg-white/[0.03]">
+              <h3 id="top-products-title" className="text-sm font-semibold text-ink dark:text-ink-dark">
+                Más vendidos por unidades
+              </h3>
+              <ol className="mt-2 divide-y divide-line dark:divide-line-dark">
+                {topProducts.map((product) => (
+                  <li key={product.key} className="flex items-center justify-between gap-3 py-1.5 text-sm">
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">{product.name}</p>
+                      {product.detail && <p className="break-words text-xs text-ink-muted dark:text-ink-dark-muted">{product.detail}</p>}
+                    </div>
+                    <span className="shrink-0 text-xs font-semibold tabular-nums text-accent dark:text-accent-400">
+                      {product.units} {product.units === 1 ? "unidad" : "unidades"}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+
           {loading ? (
             <div className="mt-3">
               {Array.from({ length: 4 }).map((_, i) => (
@@ -553,7 +584,7 @@ export function SalesPageClient() {
               ))}
             </div>
           ) : error ? (
-            <ErrorState message="No pudimos cargar tus ventas." onRetry={load} />
+            <ErrorState message="No pudimos cargar tus ventas." onRetry={refreshSales} />
           ) : filteredSales.length === 0 ? (
             <EmptyState
               icon={<IconCart width={22} height={22} />}

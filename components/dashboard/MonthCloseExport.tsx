@@ -2,11 +2,15 @@
 
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { readAllRows } from "@/lib/supabase/readAllRows";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toaster";
 import { IconDownload } from "@/components/ui/Icons";
 import { exportWorkbook } from "@/lib/export";
-import { PAYMENT_METHODS, type Expense, type Sale, type ServiceOrder } from "@/lib/types";
+import { PAYMENT_METHODS, type Expense, type PaymentMethod, type Sale, type ServiceOrder } from "@/lib/types";
+import { getOrderBalance } from "@/lib/utils";
+import { reportDateKey, reportRange } from "@/lib/reportingPeriod";
+import { getSaleCost, summarizeFinances } from "@/lib/financialSummary";
 
 export function MonthCloseExport({ monthKey, monthLabel }: { monthKey: string; monthLabel: string }) {
   const supabase = createClient();
@@ -16,70 +20,74 @@ export function MonthCloseExport({ monthKey, monthLabel }: { monthKey: string; m
   async function handleExport() {
     setLoading(true);
     try {
+      const { start, end, startDate, endDate } = reportRange(monthKey);
       const [{ data: ordersData, error: ordersErr }, { data: salesData, error: salesErr }, { data: expensesData, error: expensesErr }] =
         await Promise.all([
-          supabase.from("service_orders").select("*").is("deleted_at", null),
-          supabase.from("sales").select("*, sale_items(*)"),
-          supabase.from("expenses").select("*").is("deleted_at", null),
+          readAllRows<ServiceOrder>((from, to) => supabase.from("service_orders").select("*").is("deleted_at", null)
+            .gte("created_at", start).lt("created_at", end).order("created_at").order("id").range(from, to)),
+          readAllRows<Sale>((from, to) => supabase.from("sales").select("*, sale_items(*)")
+            .gte("created_at", start).lt("created_at", end).order("created_at").order("id").range(from, to)),
+          readAllRows<Expense>((from, to) => supabase.from("expenses").select("*").is("deleted_at", null)
+            .gte("expense_date", startDate).lt("expense_date", endDate)
+            .order("expense_date").order("id").range(from, to)),
         ]);
 
-      if (ordersErr || salesErr || expensesErr) {
-        toast({ title: "No se pudo generar el cierre", description: "Intenta de nuevo.", variant: "danger" });
-        return;
-      }
+      const exportError = ordersErr || salesErr || expensesErr;
+      if (exportError) throw new Error(exportError.message);
 
-      const orders = ((ordersData ?? []) as ServiceOrder[]).filter((o) => o.created_at.slice(0, 7) === monthKey);
-      const sales = ((salesData ?? []) as Sale[]).filter((s) => s.created_at.slice(0, 7) === monthKey);
-      const expenses = ((expensesData ?? []) as Expense[]).filter((e) => e.expense_date.slice(0, 7) === monthKey);
+      const orders = ordersData ?? [];
+      const sales = salesData ?? [];
+      const expenses = expensesData ?? [];
 
-      const repairsSales = orders.reduce((sum, o) => sum + o.total_cents, 0);
-      const repairsCost = orders.reduce((sum, o) => sum + o.cost_cents, 0);
-      const repairsProfit = repairsSales - repairsCost;
-
-      const accessorySales = sales.reduce((sum, s) => sum + s.total_cents, 0);
-      const accessoryCost = sales.reduce(
-        (sum, s) => sum + (s.sale_items ?? []).reduce((iSum, i) => iSum + i.unit_cost_cents * i.quantity, 0),
-        0
-      );
-      const accessoryProfit = accessorySales - accessoryCost;
-
-      const expensesTotal = expenses.reduce((sum, e) => sum + e.amount_cents, 0);
-      const netProfit = repairsProfit + accessoryProfit - expensesTotal;
+      const { repairSales, repairCost, repairMargin, accessorySales, accessoryCost, accessoryMargin, totalExpenses, netResult } =
+        summarizeFinances(orders, sales, expenses);
+      const repairsPaid = orders.reduce((sum, o) => sum + o.paid_cents, 0);
+      const repairsPending = orders.reduce((sum, o) => sum + getOrderBalance(o), 0);
+      const repairsOverpaid = repairsPaid + repairsPending - repairSales;
 
       const toPesos = (cents: number) => Math.round(cents) / 100;
       const methodLabel = (m: string | null) =>
         PAYMENT_METHODS.find((x) => x.id === m)?.label ?? "";
 
-      // Cobros por método de pago: reparaciones + accesorios juntos, sobre el
-      // total facturado (misma base que el resto del cierre). Sirve para
-      // cuadrar la caja contra lo que entró a cada billetera / datáfono.
-      const methodTotals = new Map<string, number>();
-      for (const o of orders) {
-        const k = o.payment_method ?? "sin";
-        methodTotals.set(k, (methodTotals.get(k) ?? 0) + o.total_cents);
+      const paidByMethod = new Map<PaymentMethod | null, number>();
+      for (const order of orders) {
+        const method = order.payment_method ?? null;
+        paidByMethod.set(method, (paidByMethod.get(method) ?? 0) + order.paid_cents);
       }
-      for (const s of sales) {
-        const k = s.payment_method ?? "sin";
-        methodTotals.set(k, (methodTotals.get(k) ?? 0) + s.total_cents);
+      const salesByMethod = new Map<PaymentMethod | null, number>();
+      for (const sale of sales) {
+        const method = sale.payment_method ?? null;
+        salesByMethod.set(method, (salesByMethod.get(method) ?? 0) + sale.total_cents);
       }
       const methodRows = [
-        ...PAYMENT_METHODS.map((m) => ({
-          "Método de pago": m.label,
-          Total: toPesos(methodTotals.get(m.id) ?? 0),
+        ...[...PAYMENT_METHODS, { id: null, label: "Sin registrar" }].map((method) => ({
+          "Método de pago": method.label,
+          "Abonos acumulados de reparaciones": toPesos(paidByMethod.get(method.id) ?? 0),
+          "Ventas de accesorios": toPesos(salesByMethod.get(method.id) ?? 0),
         })),
-        { "Método de pago": "Sin registrar", Total: toPesos(methodTotals.get("sin") ?? 0) },
-        { "Método de pago": "TOTAL", Total: toPesos(repairsSales + accessorySales) },
+        {
+          "Método de pago": "TOTAL",
+          "Abonos acumulados de reparaciones": toPesos(repairsPaid),
+          "Ventas de accesorios": toPesos(accessorySales),
+        },
       ];
 
       const summaryRows = [
-        { Concepto: "Ventas por reparaciones", Valor: toPesos(repairsSales) },
-        { Concepto: "Costo de repuestos (reparaciones)", Valor: toPesos(repairsCost) },
-        { Concepto: "Ganancia neta reparaciones", Valor: toPesos(repairsProfit) },
+        { Concepto: "Valor de las órdenes de reparación", Valor: toPesos(repairSales) },
+        { Concepto: "Abonos registrados de reparaciones", Valor: toPesos(repairsPaid) },
+        { Concepto: "Saldo pendiente de reparaciones", Valor: toPesos(repairsPending) },
+        ...(repairsOverpaid > 0 ? [{ Concepto: "Excedente abonado", Valor: toPesos(repairsOverpaid) }] : []),
+        { Concepto: "Costo de repuestos (reparaciones)", Valor: toPesos(repairCost) },
+        { Concepto: "Margen de reparaciones", Valor: toPesos(repairMargin) },
         { Concepto: "Ventas de accesorios", Valor: toPesos(accessorySales) },
         { Concepto: "Costo de accesorios vendidos", Valor: toPesos(accessoryCost) },
-        { Concepto: "Ganancia neta accesorios", Valor: toPesos(accessoryProfit) },
-        { Concepto: "Gastos del mes", Valor: toPesos(expensesTotal) },
-        { Concepto: "GANANCIA NETA DEL MES (cierre)", Valor: toPesos(netProfit) },
+        { Concepto: "Margen de accesorios", Valor: toPesos(accessoryMargin) },
+        { Concepto: "Gastos del mes", Valor: toPesos(totalExpenses) },
+        { Concepto: "Resultado según el valor de las órdenes", Valor: toPesos(netResult) },
+        { Concepto: "Período", Valor: monthLabel },
+        { Concepto: "Selección de reparaciones", Valor: "Órdenes creadas durante el mes" },
+        { Concepto: "Período de los pagos de reparación", Valor: "Acumulado al generar el Excel" },
+        { Concepto: "Método de los abonos", Valor: "Método guardado en cada orden" },
       ];
 
       const repairRows = orders.map((o) => ({
@@ -87,15 +95,17 @@ export function MonthCloseExport({ monthKey, monthLabel }: { monthKey: string; m
         Cliente: o.client_name,
         Equipo: [o.device_brand, o.device_model].filter(Boolean).join(" ") || "—",
         Total: toPesos(o.total_cents),
+        "Abonado registrado": toPesos(o.paid_cents),
+        "Saldo pendiente": toPesos(getOrderBalance(o)),
         Costo: toPesos(o.cost_cents),
         Ganancia: toPesos(o.total_cents - o.cost_cents),
         "Método de pago": methodLabel(o.payment_method),
-        Fecha: o.created_at.slice(0, 10),
+        Fecha: reportDateKey(o.created_at),
       }));
 
       const saleRows = sales.map((s) => {
         const items = s.sale_items ?? [];
-        const cost = items.reduce((sum, i) => sum + i.unit_cost_cents * i.quantity, 0);
+        const cost = getSaleCost(items);
         return {
           Cliente: s.client_name || "Sin nombre",
           Productos: items.map((i) => `${i.quantity}× ${i.product_name}`).join(", ") || "—",
@@ -103,7 +113,7 @@ export function MonthCloseExport({ monthKey, monthLabel }: { monthKey: string; m
           Costo: toPesos(cost),
           Ganancia: toPesos(s.total_cents - cost),
           "Método de pago": methodLabel(s.payment_method),
-          Fecha: s.created_at.slice(0, 10),
+          Fecha: reportDateKey(s.created_at),
         };
       });
 
@@ -123,6 +133,8 @@ export function MonthCloseExport({ monthKey, monthLabel }: { monthKey: string; m
       ]);
 
       toast({ title: "Cierre generado", description: monthLabel, variant: "success" });
+    } catch {
+      toast({ title: "No se pudo generar el cierre", description: "Intenta de nuevo.", variant: "danger" });
     } finally {
       setLoading(false);
     }

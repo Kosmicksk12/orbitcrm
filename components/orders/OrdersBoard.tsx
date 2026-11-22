@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { readAllRows } from "@/lib/supabase/readAllRows";
 import { useShop } from "@/components/shop/ShopContext";
 import { useToast } from "@/components/ui/Toaster";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -26,7 +27,7 @@ import {
   IconWrench,
 } from "@/components/ui/Icons";
 import { ORDER_STATUSES, PAYMENT_METHODS, type OrderStatus, type ServiceOrder } from "@/lib/types";
-import { cn, formatCurrency, formatDate } from "@/lib/utils";
+import { cn, formatCurrency, formatDate, getOrderBalance } from "@/lib/utils";
 import { orderWhatsAppMessage } from "@/lib/whatsapp";
 import { uploadOrderPhoto } from "@/lib/orderPhotos";
 import { exportToExcel } from "@/lib/export";
@@ -34,6 +35,51 @@ import { useWriteGuard } from "@/hooks/useWriteGuard";
 
 type View = "kanban" | "list";
 type StatusFilter = OrderStatus | "todos";
+
+type OrderFilters = {
+  query: string;
+  view: View;
+  statusFilter: StatusFilter;
+  dateFrom: string;
+  dateTo: string;
+  pendingOnly: boolean;
+};
+
+const DEFAULT_FILTERS: OrderFilters = {
+  query: "",
+  view: "list",
+  statusFilter: "todos",
+  dateFrom: "",
+  dateTo: "",
+  pendingOnly: false,
+};
+
+function readOrderFilters(key: string, view: View): OrderFilters {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) ?? "null") as Partial<OrderFilters> | null;
+    if (saved) {
+      return {
+        query: typeof saved.query === "string" ? saved.query : "",
+        view: saved.view === "list" || saved.view === "kanban" ? saved.view : view,
+        statusFilter: ORDER_STATUSES.find((status) => status.id === saved.statusFilter)?.id ?? "todos",
+        dateFrom: typeof saved.dateFrom === "string" ? saved.dateFrom : "",
+        dateTo: typeof saved.dateTo === "string" ? saved.dateTo : "",
+        pendingOnly: saved.pendingOnly === true,
+      };
+    }
+  } catch {
+    // The filters still work if session storage is unavailable.
+  }
+  return { ...DEFAULT_FILTERS, view };
+}
+
+function saveOrderFilters(key: string, filters: OrderFilters) {
+  try {
+    sessionStorage.setItem(key, JSON.stringify(filters));
+  } catch {
+    // Keep the current filters in memory.
+  }
+}
 
 const STATUS_ACCENT: Record<OrderStatus, string> = {
   recibido: "bg-ink-muted",
@@ -44,7 +90,15 @@ const STATUS_ACCENT: Record<OrderStatus, string> = {
   pagada: "bg-success",
 };
 
-export function OrdersBoard({ initialOrderId, startNewOrder }: { initialOrderId: string; startNewOrder: boolean }) {
+export function OrdersBoard({
+  initialOrderId,
+  startNewOrder,
+  startWithPendingBalance,
+}: {
+  initialOrderId: string;
+  startNewOrder: boolean;
+  startWithPendingBalance: boolean;
+}) {
   const router = useRouter();
   const supabase = createClient();
   const { toast } = useToast();
@@ -54,11 +108,12 @@ export function OrdersBoard({ initialOrderId, startNewOrder }: { initialOrderId:
   const [orders, setOrders] = useState<ServiceOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
-  const [query, setQuery] = useState("");
-  const [view, setView] = useState<View>("list");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("todos");
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
+  const filtersKey = `danivo:orders-filters:${shopId}`;
+  const [filters, setFilters] = useState<OrderFilters>(() => ({
+    ...DEFAULT_FILTERS,
+    pendingOnly: startWithPendingBalance,
+  }));
+  const { query, view, statusFilter, dateFrom, dateTo, pendingOnly } = filters;
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ServiceOrder | null>(null);
@@ -66,6 +121,13 @@ export function OrdersBoard({ initialOrderId, startNewOrder }: { initialOrderId:
   const [deleting, setDeleting] = useState<ServiceOrder | null>(null);
   const [dragOverStatus, setDragOverStatus] = useState<OrderStatus | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
+
+  function updateFilters(next: Partial<OrderFilters>) {
+    const updated = { ...filters, ...next };
+    setFilters(updated);
+    saveOrderFilters(filtersKey, updated);
+    if (startWithPendingBalance && !updated.pendingOnly) router.replace("/orders", { scroll: false });
+  }
 
   function openOrder(order: ServiceOrder) {
     setEditing(order);
@@ -87,15 +149,17 @@ export function OrdersBoard({ initialOrderId, startNewOrder }: { initialOrderId:
   async function load(openLinkedOrder = false) {
     setLoading(true);
     setError(false);
-    const { data, error: err } = await supabase
+    const { data, error: err } = await readAllRows<ServiceOrder>((from, to) => supabase
       .from("service_orders")
       .select("*")
       .is("deleted_at", null)
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, to));
     if (err) {
       setError(true);
     } else {
-      const loadedOrders = (data ?? []) as ServiceOrder[];
+      const loadedOrders = data ?? [];
       setOrders(loadedOrders);
       if (openLinkedOrder && initialOrderId && !startNewOrder) {
         const order = loadedOrders.find((item) => item.id === initialOrderId);
@@ -111,7 +175,12 @@ export function OrdersBoard({ initialOrderId, startNewOrder }: { initialOrderId:
   }
 
   useEffect(() => {
-    if (!initialOrderId && window.matchMedia("(min-width: 1024px) and (hover: hover)").matches) setView("kanban");
+    const prefersBoard = !initialOrderId && window.matchMedia("(min-width: 1024px) and (hover: hover)").matches;
+    const initialFilters = startWithPendingBalance
+      ? { ...DEFAULT_FILTERS, pendingOnly: true }
+      : readOrderFilters(filtersKey, prefersBoard ? "kanban" : "list");
+    setFilters(initialFilters);
+    if (startWithPendingBalance) saveOrderFilters(filtersKey, initialFilters);
     if (startNewOrder && !readOnly) newOrder();
     void load(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -129,9 +198,10 @@ export function OrdersBoard({ initialOrderId, startNewOrder }: { initialOrderId:
       const day = o.created_at.slice(0, 10);
       const matchesFrom = !dateFrom || day >= dateFrom;
       const matchesTo = !dateTo || day <= dateTo;
-      return matchesQuery && matchesFrom && matchesTo;
+      const matchesBalance = !pendingOnly || getOrderBalance(o) > 0;
+      return matchesQuery && matchesFrom && matchesTo && matchesBalance;
     });
-  }, [orders, query, dateFrom, dateTo]);
+  }, [orders, query, dateFrom, dateTo, pendingOnly]);
 
   const columns = useMemo(
     () => ORDER_STATUSES.map((s) => ({ ...s, orders: searched.filter((o) => o.status === s.id) })),
@@ -143,6 +213,10 @@ export function OrdersBoard({ initialOrderId, startNewOrder }: { initialOrderId:
     [searched, statusFilter]
   );
   const visibleOrders = view === "list" ? listRows : searched;
+  const hasFilters = Boolean(query || dateFrom || dateTo || pendingOnly || (view === "list" && statusFilter !== "todos"));
+  const visibleBalance = pendingOnly
+    ? visibleOrders.reduce((sum, order) => sum + getOrderBalance(order), 0)
+    : 0;
 
   async function handleSubmit(values: OrderFormValues, stagedPhotos: File[]) {
     if (readOnly) return;
@@ -353,7 +427,7 @@ export function OrdersBoard({ initialOrderId, startNewOrder }: { initialOrderId:
                 <button
                   key={id}
                   type="button"
-                  onClick={() => setView(id)}
+                  onClick={() => updateFilters({ view: id })}
                   aria-pressed={view === id}
                   className={cn(
                     "inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-colors sm:px-3 sm:text-sm",
@@ -389,7 +463,7 @@ export function OrdersBoard({ initialOrderId, startNewOrder }: { initialOrderId:
               />
               <Input
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => updateFilters({ query: e.target.value })}
                 placeholder="Orden, cliente o equipo"
                 className="h-11 pl-9 text-base sm:text-sm"
                 aria-label="Buscar órdenes"
@@ -398,22 +472,17 @@ export function OrdersBoard({ initialOrderId, startNewOrder }: { initialOrderId:
             <div className="grid grid-cols-2 gap-2 sm:w-[19rem]">
               <label className="min-w-0 space-y-1 text-xs font-medium text-ink-muted dark:text-ink-dark-muted">
                 <span>Desde</span>
-                <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="block h-11 min-w-0 px-1.5 text-base font-normal tracking-tight sm:px-2 sm:text-sm sm:tracking-normal" />
+                <Input type="date" value={dateFrom} onChange={(e) => updateFilters({ dateFrom: e.target.value })} className="block h-11 min-w-0 px-1.5 text-base font-normal tracking-tight sm:px-2 sm:text-sm sm:tracking-normal" />
               </label>
               <label className="min-w-0 space-y-1 text-xs font-medium text-ink-muted dark:text-ink-dark-muted">
                 <span>Hasta</span>
-                <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="block h-11 min-w-0 px-1.5 text-base font-normal tracking-tight sm:px-2 sm:text-sm sm:tracking-normal" />
+                <Input type="date" value={dateTo} onChange={(e) => updateFilters({ dateTo: e.target.value })} className="block h-11 min-w-0 px-1.5 text-base font-normal tracking-tight sm:px-2 sm:text-sm sm:tracking-normal" />
               </label>
             </div>
-            {(query || dateFrom || dateTo || (view === "list" && statusFilter !== "todos")) && (
+            {hasFilters && (
               <button
                 type="button"
-                onClick={() => {
-                  setQuery("");
-                  setDateFrom("");
-                  setDateTo("");
-                  setStatusFilter("todos");
-                }}
+                onClick={() => updateFilters({ ...DEFAULT_FILTERS, view })}
                 className="min-h-9 self-start px-1 text-sm font-semibold text-accent hover:underline dark:text-accent-400 sm:self-end"
               >
                 Limpiar filtros
@@ -421,13 +490,39 @@ export function OrdersBoard({ initialOrderId, startNewOrder }: { initialOrderId:
             )}
           </div>
 
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line pt-3 dark:border-line-dark">
+            <button
+              type="button"
+              aria-pressed={pendingOnly}
+              onClick={() => updateFilters({ pendingOnly: !pendingOnly })}
+              className={cn(
+                "min-h-8 rounded-full border px-3 text-xs font-semibold transition-colors",
+                pendingOnly
+                  ? "border-warning/30 bg-warning-soft text-warning dark:border-amber-400/30 dark:bg-amber-400/15 dark:text-amber-300"
+                  : "border-line text-ink-muted hover:bg-bg dark:border-line-dark dark:text-ink-dark-muted dark:hover:bg-white/10"
+              )}
+            >
+              Con saldo pendiente
+            </button>
+            {hasFilters && !loading && !error && (
+              <p role="status" className="text-xs text-ink-muted dark:text-ink-dark-muted">
+                {visibleOrders.length} {visibleOrders.length === 1 ? "orden" : "órdenes"}
+                {pendingOnly && (
+                  <span className="ml-2 font-semibold text-warning dark:text-amber-300">
+                    {formatCurrency(visibleBalance)} por cobrar
+                  </span>
+                )}
+              </p>
+            )}
+          </div>
+
           {view === "list" && (
-            <div role="group" aria-label="Filtrar por estado" className="flex flex-wrap gap-1.5 border-t border-line pt-3 dark:border-line-dark">
+            <div role="group" aria-label="Filtrar por estado" className="flex flex-wrap gap-1.5">
               {[{ id: "todos" as const, label: "Todos" }, ...ORDER_STATUSES].map((status) => (
                 <button
                   key={status.id}
                   type="button"
-                  onClick={() => setStatusFilter(status.id)}
+                  onClick={() => updateFilters({ statusFilter: status.id })}
                   aria-pressed={statusFilter === status.id}
                   className={cn(
                     "min-h-8 rounded-full px-3 text-xs font-semibold transition-colors",
@@ -483,7 +578,7 @@ export function OrdersBoard({ initialOrderId, startNewOrder }: { initialOrderId:
           <Card>
             <EmptyState
               icon={<IconSearch width={22} height={22} />}
-              title="No encontramos órdenes"
+              title={pendingOnly ? "Sin órdenes por cobrar con estos filtros" : "No encontramos órdenes"}
               description="Cambia la búsqueda o los filtros para ver más resultados."
             />
           </Card>

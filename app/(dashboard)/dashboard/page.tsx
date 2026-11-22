@@ -1,11 +1,14 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
+import { readAllRows } from "@/lib/supabase/readAllRows";
 import { Card, Badge } from "@/components/ui/Primitives";
 import { EmptyState } from "@/components/ui/States";
 import { IconArrowLeft, IconBox, IconCart, IconDeal, IconPlus, IconReceipt, IconTrendingUp, IconUsers, IconWrench } from "@/components/ui/Icons";
-import { ORDER_STATUSES, type Expense, type OrderStatus, type Sale, type ServiceOrder } from "@/lib/types";
+import { ORDER_STATUSES, type Expense, type OrderStatus, type Sale, type SaleItem, type ServiceOrder } from "@/lib/types";
 import { resolveAccess, type SubscriptionStatus } from "@/lib/subscription";
-import { cn, formatCurrency, formatRelativeTime } from "@/lib/utils";
+import { cn, formatCurrency, formatRelativeTime, getOrderBalance } from "@/lib/utils";
+import { reportMonthKey, reportRange, shiftReportMonth } from "@/lib/reportingPeriod";
+import { summarizeFinances } from "@/lib/financialSummary";
 import { MonthCloseExport } from "@/components/dashboard/MonthCloseExport";
 import { OnboardingChecklist } from "@/components/dashboard/OnboardingChecklist";
 
@@ -25,15 +28,27 @@ const MONTH_NAMES = [
   "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
 ];
 
-function shiftMonth(monthKey: string, delta: number): string {
-  const d = new Date(`${monthKey}-01T00:00:00Z`);
-  d.setUTCMonth(d.getUTCMonth() + delta);
-  return d.toISOString().slice(0, 7);
-}
+type ReportSale = Pick<Sale, "created_at" | "total_cents"> & {
+  sale_items: Pick<SaleItem, "unit_cost_cents" | "quantity">[];
+};
+type ReportExpense = Pick<Expense, "expense_date" | "amount_cents">;
+
+const SUMMARY_ANCHOR = "#resumen-mensual";
 
 function formatMonthLabel(monthKey: string): string {
   const [y, m] = monthKey.split("-").map(Number);
   return `${MONTH_NAMES[m - 1]} ${y}`;
+}
+
+function groupByMonth<Row>(rows: Row[], monthFor: (row: Row) => string) {
+  const months = new Map<string, Row[]>();
+  for (const row of rows) {
+    const key = monthFor(row);
+    const month = months.get(key);
+    if (month) month.push(row);
+    else months.set(key, [row]);
+  }
+  return months;
 }
 
 function MetricGrid({
@@ -43,15 +58,15 @@ function MetricGrid({
     label: string;
     value: string | number;
     icon: typeof IconWrench;
-    href: string;
+    href?: string;
     alert?: boolean;
   }[];
 }) {
   return (
-    <div className="grid grid-cols-2 gap-2.5 sm:gap-4 xl:grid-cols-4">
-      {metrics.map(({ label, value, icon: Icon, href, alert }) => (
-        <Link key={label} href={href} className="min-w-0 rounded-2xl">
-          <Card className="h-full p-3 transition-colors hover:border-accent/40 dark:hover:border-accent-400/40 sm:p-4">
+    <div className={cn("grid grid-cols-2 gap-2.5 sm:gap-4", metrics.length === 6 ? "lg:grid-cols-3" : "xl:grid-cols-4")}>
+      {metrics.map(({ label, value, icon: Icon, href, alert }) => {
+        const content = (
+          <Card className={cn("h-full p-3 sm:p-4", href && "transition-colors hover:border-accent/40 dark:hover:border-accent-400/40")}>
             <div className="flex items-center gap-2.5">
               <span className={cn(
                 "grid h-8 w-8 shrink-0 place-items-center rounded-lg",
@@ -72,19 +87,37 @@ function MetricGrid({
               {value}
             </p>
           </Card>
-        </Link>
-      ))}
+        );
+        return href
+          ? <Link key={label} href={href} className="min-w-0 rounded-2xl">{content}</Link>
+          : <div key={label} className="min-w-0">{content}</div>;
+      })}
     </div>
   );
 }
 
 export default async function DashboardPage(
   props: {
-    searchParams?: Promise<{ month?: string | string[] }>;
+    searchParams?: Promise<{ month?: string | string[]; year?: string | string[] }>;
   }
 ) {
   const searchParams = await props.searchParams;
   const supabase = await createClient();
+  const currentMonth = reportMonthKey();
+  const currentYear = currentMonth.slice(0, 4);
+  const requestedMonth = searchParams?.month;
+  const requestedYear = searchParams?.year;
+  const isAnnual = typeof requestedYear === "string";
+  const monthKey = typeof requestedMonth === "string" &&
+    /^\d{4}-(0[1-9]|1[0-2])$/.test(requestedMonth) &&
+    requestedMonth >= "0001-01" &&
+    requestedMonth <= currentMonth
+      ? requestedMonth
+      : currentMonth;
+  const yearKey = isAnnual && /^\d{4}$/.test(requestedYear) && requestedYear >= "0001" && requestedYear <= currentYear
+    ? requestedYear
+    : currentYear;
+  const { start, end, startDate, endDate } = reportRange(isAnnual ? `${yearKey}-01` : monthKey, isAnnual ? 12 : 1);
 
   const [
     { data, error: ordersError },
@@ -95,10 +128,13 @@ export default async function DashboardPage(
     { count: memberCount },
     { count: inviteCount },
   ] = await Promise.all([
-    supabase.from("service_orders").select("*").is("deleted_at", null).order("created_at", { ascending: false }),
+    readAllRows<ServiceOrder>((from, to) => supabase.from("service_orders").select("*")
+      .is("deleted_at", null).order("created_at", { ascending: false }).order("id", { ascending: false }).range(from, to)),
     supabase.from("inventory_products").select("stock_qty, low_stock_threshold"),
-    supabase.from("sales").select("*").order("created_at", { ascending: false }),
-    supabase.from("expenses").select("*").is("deleted_at", null).order("expense_date", { ascending: false }),
+    readAllRows<ReportSale>((from, to) => supabase.from("sales").select("created_at, total_cents, sale_items(*)")
+      .gte("created_at", start).lt("created_at", end).order("created_at").order("id").range(from, to)),
+    readAllRows<ReportExpense>((from, to) => supabase.from("expenses").select("expense_date, amount_cents").is("deleted_at", null)
+      .gte("expense_date", startDate).lt("expense_date", endDate).order("expense_date").order("id").range(from, to)),
     supabase.from("shops").select("name, subscription_status, trial_ends_at").maybeSingle(),
     supabase.from("shop_members").select("user_id", { count: "exact", head: true }),
     supabase.from("shop_invites").select("id", { count: "exact", head: true }),
@@ -108,9 +144,9 @@ export default async function DashboardPage(
     throw new Error("No se pudieron cargar los indicadores del taller.");
   }
 
-  const sales = (salesData ?? []) as Sale[];
-  const expenses = (expensesData ?? []) as Expense[];
-  const orders = (data ?? []) as ServiceOrder[];
+  const sales = salesData ?? [];
+  const expenses = expensesData ?? [];
+  const orders = data ?? [];
   const lowStockCount = (inventory ?? []).filter((p) => p.stock_qty <= p.low_stock_threshold).length;
 
   const onboarding = {
@@ -120,34 +156,20 @@ export default async function DashboardPage(
     hasTeam: (memberCount ?? 1) > 1 || (inviteCount ?? 0) > 0,
   };
 
-  const currentMonthKey = new Date().toISOString().slice(0, 7);
-  const requestedMonth = searchParams?.month;
-  const monthKey =
-    typeof requestedMonth === "string" &&
-    /^\d{4}-(0[1-9]|1[0-2])$/.test(requestedMonth) &&
-    requestedMonth >= "0001-01" &&
-    requestedMonth <= currentMonthKey
-      ? requestedMonth
-      : currentMonthKey;
-  const isCurrentMonth = monthKey === currentMonthKey;
-  const prevMonthKey = shiftMonth(monthKey, -1);
-  const nextMonthKey = shiftMonth(monthKey, 1);
   const canCreateOrder = resolveAccess({
     status: (shopRow?.subscription_status as SubscriptionStatus | undefined) ?? "active",
     trialEndsAt: shopRow?.trial_ends_at ?? "",
   }).writable;
 
   const activeOrders = orders.filter((o) => o.status !== "entregado" && o.status !== "pagada");
-  const ordersInMonth = orders.filter((o) => o.created_at.slice(0, 7) === monthKey);
-  const salesInMonth = ordersInMonth.reduce((sum, o) => sum + o.total_cents, 0);
-  const profitInMonth = ordersInMonth.reduce((sum, o) => sum + (o.total_cents - o.cost_cents), 0);
-  const accessorySalesInMonth = sales
-    .filter((s) => s.created_at.slice(0, 7) === monthKey)
-    .reduce((sum, s) => sum + s.total_cents, 0);
-  const expensesInMonth = expenses
-    .filter((e) => e.expense_date.slice(0, 7) === monthKey)
-    .reduce((sum, e) => sum + e.amount_cents, 0);
-  const outstandingBalance = orders.reduce((sum, o) => sum + Math.max(0, o.total_cents - o.paid_cents), 0);
+  const startTime = Date.parse(start);
+  const endTime = Date.parse(end);
+  const ordersInPeriod = orders.filter((order) => {
+    const time = Date.parse(order.created_at);
+    return time >= startTime && time < endTime;
+  });
+  const finance = summarizeFinances(ordersInPeriod, sales, expenses);
+  const outstandingBalance = orders.reduce((sum, order) => sum + getOrderBalance(order), 0);
   const uniqueClients = new Set(orders.map((o) => o.client_phone)).size;
   const recentOrders = orders.slice(0, 5);
 
@@ -164,21 +186,51 @@ export default async function DashboardPage(
       label: "Saldo pendiente",
       value: formatCurrency(outstandingBalance),
       icon: IconDeal,
-      href: "/orders",
+      href: "/orders?saldo=pendiente",
       alert: outstandingBalance > 0,
     },
     { label: "Stock bajo", value: lowStockCount, icon: IconBox, href: "/inventory", alert: lowStockCount > 0 },
   ];
 
   const monthStats = [
-    { label: "Ventas de reparaciones", value: formatCurrency(salesInMonth), icon: IconWrench, href: "/orders" },
-    { label: "Ventas de accesorios", value: formatCurrency(accessorySalesInMonth), icon: IconCart, href: "/sales" },
-    { label: "Margen de reparaciones", value: formatCurrency(profitInMonth), icon: IconTrendingUp, href: "/orders" },
-    { label: "Gastos", value: formatCurrency(expensesInMonth), icon: IconReceipt, href: "/expenses" },
+    { label: "Ventas de reparaciones", value: formatCurrency(finance.repairSales), icon: IconWrench, href: "/orders" },
+    { label: "Ventas de accesorios", value: formatCurrency(finance.accessorySales), icon: IconCart, href: "/sales" },
+    { label: "Margen de reparaciones", value: formatCurrency(finance.repairMargin), icon: IconTrendingUp, href: "/orders" },
+    { label: "Gastos", value: formatCurrency(finance.totalExpenses), icon: IconReceipt, href: "/expenses" },
   ];
+  const yearStats = [
+    { label: "Ventas totales", value: formatCurrency(finance.totalSales), icon: IconDeal },
+    { label: "Resultado estimado", value: formatCurrency(finance.netResult), icon: IconTrendingUp, alert: finance.netResult < 0 },
+    { label: "Gastos registrados", value: formatCurrency(finance.totalExpenses), icon: IconReceipt },
+    { label: "Ventas de reparaciones", value: formatCurrency(finance.repairSales), icon: IconWrench },
+    { label: "Ventas de accesorios", value: formatCurrency(finance.accessorySales), icon: IconCart },
+    { label: "Costos registrados", value: formatCurrency(finance.totalCosts), icon: IconBox },
+  ];
+  const annualBreakdown = isAnnual ? (() => {
+    const ordersByMonth = groupByMonth(ordersInPeriod, (order) => reportMonthKey(order.created_at));
+    const salesByMonth = groupByMonth(sales, (sale) => reportMonthKey(sale.created_at));
+    const expensesByMonth = groupByMonth(expenses, (expense) => expense.expense_date.slice(0, 7));
+    return MONTH_NAMES.map((label, index) => {
+      const key = `${yearKey}-${String(index + 1).padStart(2, "0")}`;
+      return {
+        label,
+        ...summarizeFinances(ordersByMonth.get(key) ?? [], salesByMonth.get(key) ?? [], expensesByMonth.get(key) ?? []),
+      };
+    });
+  })() : [];
 
   const monthLabel = formatMonthLabel(monthKey);
-  const monthControlClass = "grid h-10 w-10 shrink-0 place-items-center text-ink-muted transition-colors hover:bg-bg hover:text-ink dark:text-ink-dark-muted dark:hover:bg-white/5 dark:hover:text-ink-dark";
+  const periodName = isAnnual ? "Año" : "Mes";
+  const periodLabel = isAnnual ? yearKey : monthLabel;
+  const isCurrentPeriod = isAnnual ? yearKey === currentYear : monthKey === currentMonth;
+  const canGoBack = isAnnual ? yearKey > "0001" : monthKey > "0001-01";
+  const yearForYearView = isAnnual ? yearKey : monthKey.slice(0, 4);
+  const monthForMonthView = isAnnual && monthKey.slice(0, 4) !== yearKey ? `${yearKey}-12` : monthKey;
+  const monthlyHref = (key: string) => `/dashboard${key === currentMonth ? "" : `?month=${key}`}${SUMMARY_ANCHOR}`;
+  const annualHref = (key: string) => `/dashboard?year=${key}${SUMMARY_ANCHOR}`;
+  const earlierHref = isAnnual ? annualHref(String(Number(yearKey) - 1).padStart(4, "0")) : monthlyHref(shiftReportMonth(monthKey, -1));
+  const laterHref = isAnnual ? annualHref(String(Number(yearKey) + 1).padStart(4, "0")) : monthlyHref(shiftReportMonth(monthKey, 1));
+  const periodControlClass = "grid h-10 w-10 shrink-0 place-items-center text-ink-muted transition-colors hover:bg-bg hover:text-ink dark:text-ink-dark-muted dark:hover:bg-white/5 dark:hover:text-ink-dark";
 
   return (
     <div className="mx-auto max-w-screen-2xl space-y-6 px-4 py-5 sm:px-6 sm:py-7 lg:space-y-7 xl:px-8">
@@ -278,40 +330,98 @@ export default async function DashboardPage(
         </Card>
       </div>
 
-      <section id="resumen-mensual" aria-labelledby="mes-heading" className="scroll-mt-20 space-y-3">
+      <section id="resumen-mensual" aria-labelledby="financial-heading" className="scroll-mt-20 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 id="mes-heading" className="font-display text-lg font-semibold tracking-tight">Resumen mensual</h2>
+          <h2 id="financial-heading" className="font-display text-lg font-semibold tracking-tight">
+            {isAnnual ? "Resumen anual" : "Resumen mensual"}
+          </h2>
+          <nav aria-label="Tipo de período" className="inline-flex shrink-0 rounded-lg border border-line bg-bg p-0.5 dark:border-line-dark dark:bg-bg-dark">
+            {[
+              { label: "Mes", href: monthlyHref(monthForMonthView), active: !isAnnual },
+              { label: "Año", href: annualHref(yearForYearView), active: isAnnual },
+            ].map(({ label, href, active }) => (
+              <a
+                key={label}
+                href={href}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "inline-flex min-h-9 items-center rounded-md px-3 text-sm font-semibold transition-colors",
+                  active
+                    ? "bg-surface text-accent shadow-card dark:bg-surface-dark dark:text-accent-400"
+                    : "text-ink-muted hover:text-ink dark:text-ink-dark-muted dark:hover:text-ink-dark"
+                )}
+              >
+                {label}
+              </a>
+            ))}
+          </nav>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex items-center overflow-hidden rounded-lg border border-line bg-surface dark:border-line-dark dark:bg-surface-dark">
-              {monthKey > "0001-01" ? (
-                <a href={`/dashboard?month=${prevMonthKey}#resumen-mensual`} className={cn(monthControlClass, "focus-visible:outline-offset-[-2px]")} aria-label="Mes anterior">
+              {canGoBack ? (
+                <a href={earlierHref} className={cn(periodControlClass, "focus-visible:outline-offset-[-2px]")} aria-label={`${periodName} anterior`}>
                   <IconArrowLeft width={16} height={16} aria-hidden />
                 </a>
               ) : (
-                <span className={cn(monthControlClass, "pointer-events-none opacity-40")} aria-hidden="true">
+                <span className={cn(periodControlClass, "pointer-events-none opacity-40")} aria-hidden="true">
                   <IconArrowLeft width={16} height={16} />
                 </span>
               )}
-              <span className="min-w-28 px-1 text-center text-sm font-semibold tabular-nums">{monthLabel}</span>
-              {!isCurrentMonth ? (
-                <a href={`/dashboard?month=${nextMonthKey}#resumen-mensual`} className={cn(monthControlClass, "focus-visible:outline-offset-[-2px]")} aria-label="Mes siguiente">
+              <span className={cn("px-1 text-center text-sm font-semibold tabular-nums", isAnnual ? "min-w-16" : "min-w-28")}>{periodLabel}</span>
+              {!isCurrentPeriod ? (
+                <a href={laterHref} className={cn(periodControlClass, "focus-visible:outline-offset-[-2px]")} aria-label={`${periodName} siguiente`}>
                   <IconArrowLeft width={16} height={16} className="rotate-180" aria-hidden />
                 </a>
               ) : (
-                <span className={cn(monthControlClass, "pointer-events-none opacity-40")} aria-hidden="true">
+                <span className={cn(periodControlClass, "pointer-events-none opacity-40")} aria-hidden="true">
                   <IconArrowLeft width={16} height={16} className="rotate-180" />
                 </span>
               )}
             </div>
-            {!isCurrentMonth && (
-              <a href="/dashboard#resumen-mensual" className="inline-flex min-h-10 items-center px-1 text-sm font-semibold text-accent hover:underline dark:text-accent-400">
-                Mes actual
+            {!isCurrentPeriod && (
+              <a href={isAnnual ? annualHref(currentYear) : monthlyHref(currentMonth)} className="inline-flex min-h-10 items-center px-1 text-sm font-semibold text-accent hover:underline dark:text-accent-400">
+                {periodName} actual
               </a>
             )}
-            <MonthCloseExport monthKey={monthKey} monthLabel={monthLabel} />
           </div>
+          {!isAnnual && <MonthCloseExport monthKey={monthKey} monthLabel={monthLabel} />}
         </div>
-        <MetricGrid metrics={monthStats} />
+
+        <MetricGrid metrics={isAnnual ? yearStats : monthStats} />
+        {isAnnual && (
+          <>
+            <p className="text-sm text-ink-muted dark:text-ink-dark-muted">
+              El resultado estimado resta los costos y gastos registrados al valor de las ventas y las órdenes ingresadas en el año.
+            </p>
+            <Card className="overflow-hidden">
+              <h3 id="annual-breakdown-title" className="border-b border-line px-3 py-3 font-display text-base font-semibold dark:border-line-dark sm:px-4">
+                Ventas y resultado por mes
+              </h3>
+              <table aria-labelledby="annual-breakdown-title" className="w-full table-fixed text-sm tabular-nums">
+                <thead className="bg-bg/60 text-xs text-ink-muted dark:bg-white/[0.03] dark:text-ink-dark-muted">
+                  <tr>
+                    <th scope="col" className="px-2 py-2.5 text-left font-semibold sm:px-4">Mes</th>
+                    <th scope="col" className="px-2 py-2.5 text-right font-semibold sm:px-4">Ventas</th>
+                    <th scope="col" className="px-2 py-2.5 text-right font-semibold sm:px-4">Resultado</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line dark:divide-line-dark">
+                  {annualBreakdown.map((row) => (
+                    <tr key={row.label}>
+                      <th scope="row" className="break-words px-2 py-2.5 text-left font-medium sm:px-4">{row.label}</th>
+                      <td className="break-words px-2 py-2.5 text-right sm:px-4">{formatCurrency(row.totalSales)}</td>
+                      <td className={cn("break-words px-2 py-2.5 text-right font-semibold sm:px-4", row.netResult < 0 && "text-danger dark:text-red-300")}>
+                        {formatCurrency(row.netResult)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </Card>
+          </>
+        )}
       </section>
 
       <OnboardingChecklist {...onboarding} />
