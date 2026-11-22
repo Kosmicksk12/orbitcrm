@@ -48,5 +48,10 @@ export function summarizeDailyCash(
   const repairs = payments.reduce((sum, row) => sum + row.amount_cents, 0);
   const accessories = sales.reduce((sum, row) => sum + row.total_cents, 0);
   const totalExpenses = expenses.reduce((sum, row) => sum + row.amount_cents, 0);
-  return { movements, methods, repairs, accessories, totalExpenses, net: repairs + accessories - totalExpenses };
+  const cashReceived = methods.find((method) => method.id === "efectivo")?.total ?? 0;
+  const cashSpent = expenses.reduce((sum, row) => sum + (row.payment_method === "efectivo" ? row.amount_cents : 0), 0);
+  const unclassifiedCount = sales.filter((row) => row.payment_method == null).length
+    + expenses.filter((row) => row.payment_method == null).length;
+  return { movements, methods, repairs, accessories, totalExpenses, net: repairs + accessories - totalExpenses,
+    cashReceived, cashSpent, unclassifiedCount };
 }

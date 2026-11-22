@@ -1,13 +1,16 @@
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { readAllRows } from "@/lib/supabase/readAllRows";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { DailyCashExport } from "@/components/dashboard/DailyCashExport";
+import { CashRegister } from "@/components/dashboard/CashRegister";
 import { Badge, Card } from "@/components/ui/Primitives";
 import { Input } from "@/components/ui/Field";
 import { Button } from "@/components/ui/Button";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { isReportDateKey, reportDateKey, reportDayRange } from "@/lib/reportingPeriod";
 import { summarizeDailyCash } from "@/lib/dailyCash";
+import { CASH_SESSION_COLUMNS, formatCashAmount, type CashSession } from "@/lib/cashRegister";
 import { isMissingOrderPayments, ORDER_PAYMENTS_SETUP_MESSAGE } from "@/lib/orderPayments";
 import type { Expense, OrderPayment, Sale } from "@/lib/types";
 
@@ -21,7 +24,7 @@ export default async function CashPage({ searchParams }: {
   const day = typeof date === "string" && isReportDateKey(date) && date <= today ? date : today;
   const { start, end } = reportDayRange(day);
   const supabase = await createClient();
-  const [payments, sales, expenses] = await Promise.all([
+  const [payments, sales, expenses, session, history] = await Promise.all([
     readAllRows<Pick<OrderPayment, "id" | "order_number" | "payment_method" | "amount_cents" | "reverses_id">>((from, to) =>
       supabase.from("order_payments").select("id, order_number, payment_method, amount_cents, reverses_id")
         .eq("payment_date", day).order("created_at", { ascending: false }).order("id").range(from, to)
@@ -34,6 +37,9 @@ export default async function CashPage({ searchParams }: {
       supabase.from("expenses").select("*").is("deleted_at", null)
         .eq("expense_date", day).order("created_at", { ascending: false }).order("id").range(from, to)
     ),
+    supabase.from("daily_cash_sessions").select(CASH_SESSION_COLUMNS).eq("cash_date", day).maybeSingle<CashSession>(),
+    supabase.from("daily_cash_sessions").select("cash_date, closed_at, opening_cents, counted_cents")
+      .order("cash_date", { ascending: false }).limit(10),
   ]);
 
   if (payments.error || sales.error || expenses.error) {
@@ -68,6 +74,44 @@ export default async function CashPage({ searchParams }: {
           </label>
           <Button type="submit" className="h-11 shrink-0">Ver día</Button>
         </form>
+
+        {session.error ? (
+          <Card className="p-4 text-sm">
+            <h2 className="mb-1 font-display text-lg font-semibold">Control de efectivo</h2>
+            <p role="status" className="text-ink-muted dark:text-ink-dark-muted">
+              {session.error.code === "PGRST205" || session.error.code === "42P01"
+                ? "El registro de apertura y cierre estará disponible después de actualizar Supabase."
+                : "No pudimos consultar la apertura y el cierre de esta fecha. Vuelve a cargar la página."}
+            </p>
+          </Card>
+        ) : (
+          <CashRegister key={day} day={day} session={session.data} cashReceived={report.cashReceived}
+            cashSpent={report.cashSpent} unclassifiedCount={report.unclassifiedCount} />
+        )}
+
+        {!!history.data?.length && (
+          <Card className="p-4 sm:p-5">
+            <details>
+              <summary className="cursor-pointer font-display text-base font-semibold">Registros recientes de caja</summary>
+              <ul className="mt-2 divide-y divide-line dark:divide-line-dark">
+                {history.data.map((entry) => (
+                  <li key={entry.cash_date}>
+                    <Link href={`/cash?date=${entry.cash_date}`} aria-current={entry.cash_date === day ? "date" : undefined}
+                      prefetch={false} className="flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-lg px-2 py-2 text-sm hover:bg-bg dark:hover:bg-white/5">
+                      <time dateTime={entry.cash_date} className="font-semibold text-accent dark:text-accent-400">{formatDate(entry.cash_date)}</time>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs tabular-nums text-ink-muted dark:text-ink-dark-muted">
+                          {entry.counted_cents === null ? `Base ${formatCashAmount(entry.opening_cents)}` : `Conteo ${formatCashAmount(entry.counted_cents)}`}
+                        </span>
+                        <Badge tone={entry.closed_at ? "success" : "accent"} dot={false}>{entry.closed_at ? "Cerrada" : "Abierta"}</Badge>
+                      </div>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          </Card>
+        )}
 
         <dl className="grid grid-cols-2 gap-2.5 xl:grid-cols-4">
           {stats.map((stat) => (

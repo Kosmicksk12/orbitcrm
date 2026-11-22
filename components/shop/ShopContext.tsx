@@ -10,6 +10,7 @@ import {
 
 interface ShopContextValue {
   shopId: string;
+  shopName: string;
   role: ShopRole;
   isAdmin: boolean;
   subscription: ShopSubscription;
@@ -22,11 +23,13 @@ const ShopContext = createContext<ShopContextValue | null>(null);
 
 export function ShopProvider({
   shopId,
+  shopName,
   role,
   subscription,
   children,
 }: {
   shopId: string;
+  shopName: string;
   role: ShopRole;
   subscription: ShopSubscription;
   children: React.ReactNode;
@@ -35,13 +38,14 @@ export function ShopProvider({
     const access = resolveAccess(subscription);
     return {
       shopId,
+      shopName,
       role,
       isAdmin: role === "admin",
       subscription,
       access,
       readOnly: !access.writable,
     };
-  }, [shopId, role, subscription]);
+  }, [shopId, shopName, role, subscription]);
 
   return <ShopContext.Provider value={value}>{children}</ShopContext.Provider>;
 }

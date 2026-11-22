@@ -41,15 +41,17 @@ export default async function DashboardLayout({ children }: { children: React.Re
     status: (shop?.subscription_status as SubscriptionStatus | undefined) ?? "active",
     trialEndsAt: shop?.trial_ends_at ?? new Date().toISOString(),
   };
+  const shopName = shop?.name?.trim() || "Mi taller";
 
   return (
     <ShopProvider
       shopId={membership.shop_id}
+      shopName={shopName}
       role={membership.role as ShopRole}
       subscription={subscription}
     >
       <div className="flex min-h-dvh bg-bg dark:bg-bg-dark print:bg-white">
-        <Sidebar shopName={shop?.name?.trim() || "Mi taller"} />
+        <Sidebar shopName={shopName} />
         <div className="flex min-w-0 flex-1 flex-col">
           <Topbar
             userEmail={user.email ?? ""}
