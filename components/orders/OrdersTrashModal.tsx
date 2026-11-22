@@ -152,7 +152,9 @@ export function OrdersTrashModal({
         onClose={() => setDeletingForever(null)}
         onConfirm={handleDeleteForever}
         title="Borrar para siempre"
-        description={`¿Borrar para siempre la orden ${deletingForever?.order_number}? Esto no se puede deshacer.`}
+        description={`¿Borrar para siempre la orden ${deletingForever?.order_number}? Esto no se puede deshacer.${
+          deletingForever?.legacy_paid_cents != null ? " Sus movimientos fechados seguirán en Caja diaria." : ""
+        }`}
         confirmLabel="Borrar para siempre"
       />
     </Modal>

@@ -7,7 +7,7 @@ import { NAV_ITEMS } from "./Sidebar";
 
 export function MobileNav() {
   const pathname = usePathname();
-  const items = NAV_ITEMS.filter((i) => i.href !== "/settings");
+  const items = NAV_ITEMS.filter((i) => i.href !== "/settings" && i.href !== "/cash");
 
   return (
     <nav
@@ -16,7 +16,8 @@ export function MobileNav() {
       aria-label="Navegación principal"
     >
       {items.map((item) => {
-        const active = pathname === item.href || pathname.startsWith(item.href + "/");
+        const active = pathname === item.href || pathname.startsWith(item.href + "/") ||
+          (pathname === "/cash" && item.href === "/dashboard");
         const Icon = item.icon;
         return (
           <Link

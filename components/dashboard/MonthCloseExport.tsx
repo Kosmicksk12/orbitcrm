@@ -7,10 +7,11 @@ import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toaster";
 import { IconDownload } from "@/components/ui/Icons";
 import { exportWorkbook } from "@/lib/export";
-import { PAYMENT_METHODS, type Expense, type PaymentMethod, type Sale, type ServiceOrder } from "@/lib/types";
+import { PAYMENT_METHODS, type Expense, type OrderPayment, type PaymentMethod, type Sale, type ServiceOrder } from "@/lib/types";
 import { getOrderBalance } from "@/lib/utils";
 import { reportDateKey, reportRange } from "@/lib/reportingPeriod";
 import { getSaleCost, summarizeFinances } from "@/lib/financialSummary";
+import { isMissingOrderPayments, paymentMethodLabel } from "@/lib/orderPayments";
 
 export function MonthCloseExport({ monthKey, monthLabel }: { monthKey: string; monthLabel: string }) {
   const supabase = createClient();
@@ -21,7 +22,7 @@ export function MonthCloseExport({ monthKey, monthLabel }: { monthKey: string; m
     setLoading(true);
     try {
       const { start, end, startDate, endDate } = reportRange(monthKey);
-      const [{ data: ordersData, error: ordersErr }, { data: salesData, error: salesErr }, { data: expensesData, error: expensesErr }] =
+      const [{ data: ordersData, error: ordersErr }, { data: salesData, error: salesErr }, { data: expensesData, error: expensesErr }, datedPayments] =
         await Promise.all([
           readAllRows<ServiceOrder>((from, to) => supabase.from("service_orders").select("*").is("deleted_at", null)
             .gte("created_at", start).lt("created_at", end).order("created_at").order("id").range(from, to)),
@@ -30,14 +31,19 @@ export function MonthCloseExport({ monthKey, monthLabel }: { monthKey: string; m
           readAllRows<Expense>((from, to) => supabase.from("expenses").select("*").is("deleted_at", null)
             .gte("expense_date", startDate).lt("expense_date", endDate)
             .order("expense_date").order("id").range(from, to)),
+          readAllRows<OrderPayment>((from, to) => supabase.from("order_payments").select("*")
+            .gte("payment_date", startDate).lt("payment_date", endDate)
+            .order("payment_date").order("created_at").order("id").range(from, to)),
         ]);
 
-      const exportError = ordersErr || salesErr || expensesErr;
+      const exportError = ordersErr || salesErr || expensesErr ||
+        (isMissingOrderPayments(datedPayments.error) ? null : datedPayments.error);
       if (exportError) throw new Error(exportError.message);
 
       const orders = ordersData ?? [];
       const sales = salesData ?? [];
       const expenses = expensesData ?? [];
+      const movements = datedPayments.data ?? [];
 
       const { repairSales, repairCost, repairMargin, accessorySales, accessoryCost, accessoryMargin, totalExpenses, netResult } =
         summarizeFinances(orders, sales, expenses);
@@ -46,13 +52,15 @@ export function MonthCloseExport({ monthKey, monthLabel }: { monthKey: string; m
       const repairsOverpaid = repairsPaid + repairsPending - repairSales;
 
       const toPesos = (cents: number) => Math.round(cents) / 100;
-      const methodLabel = (m: string | null) =>
-        PAYMENT_METHODS.find((x) => x.id === m)?.label ?? "";
-
-      const paidByMethod = new Map<PaymentMethod | null, number>();
+      const legacyByMethod = new Map<PaymentMethod | null, number>();
       for (const order of orders) {
-        const method = order.payment_method ?? null;
-        paidByMethod.set(method, (paidByMethod.get(method) ?? 0) + order.paid_cents);
+        const method = (order.legacy_paid_cents == null ? order.payment_method : order.legacy_payment_method) ?? null;
+        legacyByMethod.set(method, (legacyByMethod.get(method) ?? 0) + (order.legacy_paid_cents ?? order.paid_cents));
+      }
+      const datedByMethod = new Map<PaymentMethod, number>();
+      for (const movement of movements) {
+        const method = movement.payment_method;
+        datedByMethod.set(method, (datedByMethod.get(method) ?? 0) + movement.amount_cents);
       }
       const salesByMethod = new Map<PaymentMethod | null, number>();
       for (const sale of sales) {
@@ -62,12 +70,14 @@ export function MonthCloseExport({ monthKey, monthLabel }: { monthKey: string; m
       const methodRows = [
         ...[...PAYMENT_METHODS, { id: null, label: "Sin registrar" }].map((method) => ({
           "Método de pago": method.label,
-          "Abonos acumulados de reparaciones": toPesos(paidByMethod.get(method.id) ?? 0),
+          "Abonos fechados del mes": toPesos(method.id ? datedByMethod.get(method.id) ?? 0 : 0),
+          "Abonos sin fecha de órdenes del mes": toPesos(legacyByMethod.get(method.id) ?? 0),
           "Ventas de accesorios": toPesos(salesByMethod.get(method.id) ?? 0),
         })),
         {
           "Método de pago": "TOTAL",
-          "Abonos acumulados de reparaciones": toPesos(repairsPaid),
+          "Abonos fechados del mes": toPesos(movements.reduce((sum, row) => sum + row.amount_cents, 0)),
+          "Abonos sin fecha de órdenes del mes": toPesos([...legacyByMethod.values()].reduce((sum, cents) => sum + cents, 0)),
           "Ventas de accesorios": toPesos(accessorySales),
         },
       ];
@@ -87,7 +97,7 @@ export function MonthCloseExport({ monthKey, monthLabel }: { monthKey: string; m
         { Concepto: "Período", Valor: monthLabel },
         { Concepto: "Selección de reparaciones", Valor: "Órdenes creadas durante el mes" },
         { Concepto: "Período de los pagos de reparación", Valor: "Acumulado al generar el Excel" },
-        { Concepto: "Método de los abonos", Valor: "Método guardado en cada orden" },
+        { Concepto: "Abonos fechados del mes", Valor: "Incluyen reversiones del período" },
       ];
 
       const repairRows = orders.map((o) => ({
@@ -99,7 +109,7 @@ export function MonthCloseExport({ monthKey, monthLabel }: { monthKey: string; m
         "Saldo pendiente": toPesos(getOrderBalance(o)),
         Costo: toPesos(o.cost_cents),
         Ganancia: toPesos(o.total_cents - o.cost_cents),
-        "Método de pago": methodLabel(o.payment_method),
+        "Último método guardado": paymentMethodLabel(o.payment_method),
         Fecha: reportDateKey(o.created_at),
       }));
 
@@ -112,7 +122,7 @@ export function MonthCloseExport({ monthKey, monthLabel }: { monthKey: string; m
           Total: toPesos(s.total_cents),
           Costo: toPesos(cost),
           Ganancia: toPesos(s.total_cents - cost),
-          "Método de pago": methodLabel(s.payment_method),
+          "Método de pago": paymentMethodLabel(s.payment_method),
           Fecha: reportDateKey(s.created_at),
         };
       });
@@ -128,6 +138,13 @@ export function MonthCloseExport({ monthKey, monthLabel }: { monthKey: string; m
         { name: "Resumen", rows: summaryRows },
         { name: "Por método de pago", rows: methodRows },
         { name: "Reparaciones", rows: repairRows },
+        { name: "Abonos del mes", rows: movements.map((row) => ({
+          Fecha: row.payment_date,
+          Orden: row.order_number,
+          Movimiento: row.reverses_id ? "Reversión" : "Abono",
+          Método: paymentMethodLabel(row.payment_method),
+          Monto: toPesos(row.amount_cents),
+        })) },
         { name: "Ventas accesorios", rows: saleRows },
         { name: "Gastos", rows: expenseRows },
       ]);

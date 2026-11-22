@@ -53,3 +53,15 @@ export function reportRange(monthKey: string, months = 1) {
     end: reportMidnight(endDate),
   };
 }
+
+export function isReportDateKey(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < "0001-01-01") return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+export function reportDayRange(day: string) {
+  const tomorrow = new Date(`${day}T00:00:00Z`);
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  return { start: reportMidnight(day), end: reportMidnight(tomorrow.toISOString().slice(0, 10)) };
+}

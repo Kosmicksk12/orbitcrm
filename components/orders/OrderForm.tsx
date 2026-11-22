@@ -8,7 +8,8 @@ import { IconPrinter } from "@/components/ui/Icons";
 import { WhatsAppHistory } from "./WhatsAppHistory";
 import { OrderPhotos } from "./OrderPhotos";
 import { ORDER_STATUSES, PAYMENT_METHODS, type OrderStatus, type ServiceOrder } from "@/lib/types";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, getOrderBalance } from "@/lib/utils";
+import { reportDateKey } from "@/lib/reportingPeriod";
 
 export interface OrderFormValues {
   client_name: string;
@@ -22,6 +23,7 @@ export interface OrderFormValues {
   paid: string;
   cost: string;
   payment_method: string;
+  payment_date: string;
   warranty_days: string;
   notes: string;
 }
@@ -38,6 +40,7 @@ const EMPTY: OrderFormValues = {
   paid: "",
   cost: "",
   payment_method: "",
+  payment_date: "",
   warranty_days: "90",
   notes: "",
 };
@@ -73,10 +76,11 @@ export function OrderForm({
           paid: (order.paid_cents / 100).toString(),
           cost: (order.cost_cents / 100).toString(),
           payment_method: order.payment_method ?? "",
+          payment_date: "",
           warranty_days: order.warranty_days.toString(),
           notes: order.notes ?? "",
         }
-      : { ...EMPTY, status: defaultStatus ?? "recibido" }
+      : { ...EMPTY, status: defaultStatus ?? "recibido", payment_date: reportDateKey() }
   );
   const [errors, setErrors] = useState<{ client_name?: string; client_phone?: string }>({});
   const [loading, setLoading] = useState(false);
@@ -100,10 +104,6 @@ export function OrderForm({
     setLoading(true);
     try {
       await onSubmit(values, stagedPhotos);
-      if (!order) {
-        setValues({ ...EMPTY, status: defaultStatus ?? "recibido" });
-        setStagedPhotos([]);
-      }
     } finally {
       setLoading(false);
     }
@@ -205,7 +205,7 @@ export function OrderForm({
             Costos y garantía
           </p>
           <div className="grid grid-cols-2 gap-3">
-            <FieldWrapper label="Total cobrado" htmlFor="total">
+            <FieldWrapper label="Valor de la reparación" htmlFor="total">
               <Input
                 id="total"
                 type="number"
@@ -217,20 +217,34 @@ export function OrderForm({
                 placeholder="95000"
               />
             </FieldWrapper>
-            <FieldWrapper label="Abonado" htmlFor="paid">
+            {order ? (
+              <div>
+                <p className="text-sm font-medium">Abonado</p>
+                <p className="mt-1.5 rounded-xl border border-line bg-bg px-3.5 py-2.5 text-sm font-semibold tabular-nums dark:border-line-dark dark:bg-bg-dark">
+                  {formatCurrency(order.paid_cents)}
+                </p>
+              </div>
+            ) : (
+              <FieldWrapper label="Abono inicial" htmlFor="paid">
               <Input
                 id="paid"
                 type="number"
                 min="0"
-                step="1"
+                step="0.01"
                 inputMode="decimal"
                 value={values.paid}
                 onChange={(e) => update("paid", e.target.value)}
                 placeholder="0"
               />
-            </FieldWrapper>
+              </FieldWrapper>
+            )}
           </div>
 
+          {order && (
+            <p className="text-xs text-ink-muted dark:text-ink-dark-muted">
+              Saldo pendiente {formatCurrency(getOrderBalance(order))} · Registra los pagos desde Abonos en el listado.
+            </p>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <FieldWrapper label="Costo del repuesto" htmlFor="cost" hint="Lo que te costó a ti — no aparece en la garantía del cliente.">
               <Input
@@ -256,24 +270,19 @@ export function OrderForm({
             </FieldWrapper>
           </div>
 
-          <FieldWrapper
-            label="Método de pago"
-            htmlFor="payment_method"
-            hint="Cómo pagó el cliente. Opcional — puedes dejarlo para cuando pague."
-          >
-            <Select
-              id="payment_method"
-              value={values.payment_method}
-              onChange={(e) => update("payment_method", e.target.value)}
-            >
-              <option value="">— Sin registrar —</option>
-              {PAYMENT_METHODS.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </Select>
-          </FieldWrapper>
+          {!order && Number(values.paid) > 0 && (
+            <div className="grid gap-3 min-[390px]:grid-cols-2">
+              <FieldWrapper label="Método del abono inicial" htmlFor="payment_method">
+                <Select id="payment_method" value={values.payment_method} onChange={(e) => update("payment_method", e.target.value)}>
+                  <option value="">Seleccionar</option>
+                  {PAYMENT_METHODS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                </Select>
+              </FieldWrapper>
+              <FieldWrapper label="Fecha del abono inicial" htmlFor="payment_date">
+                <Input id="payment_date" type="date" max={reportDateKey()} value={values.payment_date} onChange={(e) => update("payment_date", e.target.value)} />
+              </FieldWrapper>
+            </div>
+          )}
 
           {(parseFloat(values.total || "0") > 0 || parseFloat(values.cost || "0") > 0) && (
             <div className="flex items-center justify-between rounded-xl bg-success-soft px-4 py-3 text-sm dark:bg-success/10">

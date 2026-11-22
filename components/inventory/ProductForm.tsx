@@ -72,7 +72,6 @@ export function ProductForm({
     setLoading(true);
     try {
       await onSubmit(values);
-      if (!product) setValues(EMPTY);
     } finally {
       setLoading(false);
     }
@@ -159,7 +158,7 @@ export function ProductForm({
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          <FieldWrapper label="Stock inicial" htmlFor="stock_qty">
+          <FieldWrapper label={product ? "Stock" : "Stock inicial"} htmlFor="stock_qty">
             <Input
               id="stock_qty"
               type="number"

@@ -103,24 +103,25 @@ export function RequestedProductsCard() {
   }
 
   return (
-    <Card className="mb-4 p-5">
+    <Card className="p-3.5 sm:p-5">
       <button
+        type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between text-left"
+        className="flex min-h-11 w-full items-center justify-between gap-2 text-left"
         aria-expanded={open}
       >
-        <div>
-          <h2 className="text-sm font-semibold text-ink dark:text-ink-dark">
+        <div className="min-w-0">
+          <h2 className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold text-ink dark:text-ink-dark">
             Productos solicitados
             {pending.length > 0 && (
-              <span className="ml-2 rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent">
+              <span className="rounded-full bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent dark:bg-accent/20 dark:text-accent-400">
                 {pending.length} pendiente{pending.length === 1 ? "" : "s"}
               </span>
             )}
           </h2>
           {!open && (
             <p className="mt-1 text-xs text-ink-muted dark:text-ink-dark-muted">
-              Productos que preguntan los clientes y no hay en stock.
+              Peticiones de clientes para próximas compras.
             </p>
           )}
         </div>
@@ -133,28 +134,25 @@ export function RequestedProductsCard() {
 
       {open && (
         <div className="mt-4">
-          <p className="text-xs text-ink-muted dark:text-ink-dark-muted">
-            Para tenerlos en cuenta al comprar.
-          </p>
-
-          <form onSubmit={handleAdd} className="mt-4 flex flex-col gap-2 sm:flex-row">
+          <form onSubmit={handleAdd} className="flex flex-col gap-2 lg:flex-row">
             <Input
               value={productName}
               onChange={(e) => setProductName(e.target.value)}
               placeholder="Producto (ej: pantalla iPhone 11)"
               aria-label="Nombre del producto"
-              className="sm:flex-1"
+              className="h-11 min-w-0 text-base sm:text-sm lg:flex-1"
             />
             <Input
               value={clientName}
               onChange={(e) => setClientName(e.target.value)}
               placeholder="Cliente (opcional)"
               aria-label="Cliente"
-              className="sm:w-48"
+              className="h-11 text-base sm:text-sm lg:w-48"
             />
             <Button
               type="submit"
               size="md"
+              className="min-h-11"
               loading={saving}
               disabled={!productName.trim() || readOnly}
             >
@@ -173,17 +171,17 @@ export function RequestedProductsCard() {
             ) : (
               <ul className="divide-y divide-line dark:divide-line-dark">
                 {pending.map((item) => (
-                  <li key={item.id} className="flex items-center justify-between gap-3 py-2.5">
-                    <div>
-                      <p className="text-sm font-medium text-ink dark:text-ink-dark">{item.product_name}</p>
+                  <li key={item.id} className="flex flex-col items-start justify-between gap-2 py-2.5 sm:flex-row sm:items-center">
+                    <div className="min-w-0 max-w-full">
+                      <p className="break-words text-sm font-medium text-ink dark:text-ink-dark">{item.product_name}</p>
                       {item.client_name && (
-                        <p className="text-xs text-ink-muted dark:text-ink-dark-muted">{item.client_name}</p>
+                        <p className="break-words text-xs text-ink-muted dark:text-ink-dark-muted">{item.client_name}</p>
                       )}
                     </div>
-                    <div className="flex items-center gap-1">
+                    <div className="flex shrink-0 items-center gap-1">
                       <Button
                         variant="secondary"
-                        size="sm"
+                        className="min-h-11 px-3 sm:h-9 sm:min-h-9"
                         disabled={readOnly}
                         onClick={() => markBought(item)}
                       >
@@ -217,10 +215,10 @@ export function RequestedProductsCard() {
                 <ul className={cn("mt-2 divide-y divide-line dark:divide-line-dark")}>
                   {bought.map((item) => (
                     <li key={item.id} className="flex items-center justify-between gap-3 py-2 opacity-70">
-                      <div>
-                        <p className="text-sm text-ink dark:text-ink-dark">{item.product_name}</p>
+                      <div className="min-w-0">
+                        <p className="break-words text-sm text-ink dark:text-ink-dark">{item.product_name}</p>
                         {item.client_name && (
-                          <p className="text-xs text-ink-muted dark:text-ink-dark-muted">{item.client_name}</p>
+                          <p className="break-words text-xs text-ink-muted dark:text-ink-dark-muted">{item.client_name}</p>
                         )}
                       </div>
                       <button

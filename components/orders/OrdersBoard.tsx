@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { readAllRows } from "@/lib/supabase/readAllRows";
@@ -13,11 +13,13 @@ import { Card, Badge } from "@/components/ui/Primitives";
 import { EmptyState, ErrorState, Skeleton, SkeletonRow } from "@/components/ui/States";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { OrderForm, type OrderFormValues } from "./OrderForm";
+import { OrderPaymentsModal } from "./OrderPaymentsModal";
 import { OrdersTrashModal } from "./OrdersTrashModal";
 import { WhatsAppLink } from "./WhatsAppLink";
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import {
   IconDownload,
+  IconDeal,
   IconLayoutGrid,
   IconList,
   IconPlus,
@@ -32,6 +34,8 @@ import { orderWhatsAppMessage } from "@/lib/whatsapp";
 import { uploadOrderPhoto } from "@/lib/orderPhotos";
 import { exportToExcel } from "@/lib/export";
 import { useWriteGuard } from "@/hooks/useWriteGuard";
+import { isMissingOrderPayments, ORDER_PAYMENTS_SETUP_MESSAGE, paymentAmountCents } from "@/lib/orderPayments";
+import { isReportDateKey, reportDateKey } from "@/lib/reportingPeriod";
 
 type View = "kanban" | "list";
 type StatusFilter = OrderStatus | "todos";
@@ -121,6 +125,14 @@ export function OrdersBoard({
   const [deleting, setDeleting] = useState<ServiceOrder | null>(null);
   const [dragOverStatus, setDragOverStatus] = useState<OrderStatus | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
+  const [paymentOrderId, setPaymentOrderId] = useState<string | null>(null);
+  const initialPaymentRequest = useRef<{ key: string; id: string } | null>(null);
+  const paymentOrder = orders.find((order) => order.id === paymentOrderId);
+  const closePayments = useCallback(() => setPaymentOrderId(null), []);
+
+  const updatePaidOrder = useCallback((order: ServiceOrder) => {
+    setOrders((previous) => previous.map((candidate) => candidate.id === order.id ? order : candidate));
+  }, []);
 
   function updateFilters(next: Partial<OrderFilters>) {
     const updated = { ...filters, ...next };
@@ -135,6 +147,7 @@ export function OrdersBoard({
   }
 
   function newOrder(status: OrderStatus = "recibido") {
+    initialPaymentRequest.current = null;
     setEditing(null);
     setDefaultStatus(status);
     setFormOpen(true);
@@ -225,6 +238,23 @@ export function OrdersBoard({
     } = await supabase.auth.getUser();
     if (!user) return;
 
+    const totalCents = paymentAmountCents(values.total || "0");
+    const initialCents = editing ? 0 : paymentAmountCents(values.paid || "0");
+    if (totalCents === null || initialCents === null || initialCents > totalCents) {
+      toast({ title: "Revisa el valor y el abono inicial", description: "El abono debe estar entre cero y el valor de la reparación.", variant: "danger" });
+      return;
+    }
+    if (initialCents > 0 && (!PAYMENT_METHODS.some((method) => method.id === values.payment_method) ||
+      !isReportDateKey(values.payment_date) || values.payment_date > reportDateKey())) {
+      toast({ title: "Completa el abono inicial", description: "Selecciona el método y una fecha de pago válida.", variant: "danger" });
+      return;
+    }
+    if (values.status === "pagada" && (editing?.paid_cents ?? initialCents) < totalCents &&
+      (editing?.status !== "pagada" || editing.total_cents !== totalCents)) {
+      toast({ title: "Queda saldo pendiente", description: "Registra el pago completo antes de marcar la orden como pagada.", variant: "danger" });
+      return;
+    }
+
     const payload = {
       client_name: values.client_name.trim(),
       client_phone: values.client_phone.trim(),
@@ -233,13 +263,8 @@ export function OrdersBoard({
       problem_description: values.problem_description.trim() || null,
       technician: values.technician.trim() || null,
       status: values.status,
-      total_cents: Math.round((parseFloat(values.total || "0") || 0) * 100),
-      paid_cents:
-        values.status === "pagada"
-          ? Math.round((parseFloat(values.total || "0") || 0) * 100)
-          : Math.round((parseFloat(values.paid || "0") || 0) * 100),
+      total_cents: totalCents,
       cost_cents: Math.round((parseFloat(values.cost || "0") || 0) * 100),
-      payment_method: values.payment_method || null,
       warranty_days: parseInt(values.warranty_days || "0", 10) || 0,
       notes: values.notes.trim() || null,
     };
@@ -252,21 +277,40 @@ export function OrdersBoard({
       }
       toast({ title: "Orden actualizada", variant: "success" });
     } else {
-      const { data: created, error: err } = await supabase
-        .from("service_orders")
-        .insert({ ...payload, owner_id: user.id, shop_id: shopId })
-        .select("id")
-        .single();
-      if (err || !created) {
-        toast({ title: "No se pudo crear la orden", description: err?.message, variant: "danger" });
-        return;
+      let orderId: string;
+      if (initialCents > 0) {
+        const key = JSON.stringify([payload, initialCents, values.payment_method, values.payment_date]);
+        if (initialPaymentRequest.current?.key !== key) initialPaymentRequest.current = { key, id: crypto.randomUUID() };
+        const { data, error: err } = await supabase.rpc("create_order_with_payment", {
+          p_shop_id: shopId,
+          p_order: payload,
+          p_amount_cents: initialCents,
+          p_payment_method: values.payment_method,
+          p_payment_date: values.payment_date,
+          p_request_id: initialPaymentRequest.current.id,
+        });
+        if (err || typeof data !== "string") {
+          toast({ title: "No se pudo crear la orden con el abono", description: isMissingOrderPayments(err) ? ORDER_PAYMENTS_SETUP_MESSAGE : err?.message, variant: "danger" });
+          return;
+        }
+        orderId = data;
+        initialPaymentRequest.current = null;
+      } else {
+        const { data, error: err } = await supabase.from("service_orders")
+          .insert({ ...payload, owner_id: user.id, shop_id: shopId })
+          .select("id").single();
+        if (err || !data) {
+          toast({ title: "No se pudo crear la orden", description: err?.message, variant: "danger" });
+          return;
+        }
+        orderId = data.id;
       }
       toast({ title: "Orden creada", variant: "success" });
 
       if (stagedPhotos.length > 0) {
         let failed = 0;
         for (const file of stagedPhotos) {
-          const ok = await uploadOrderPhoto(supabase, { shopId, orderId: created.id, file });
+          const ok = await uploadOrderPhoto(supabase, { shopId, orderId, file });
           if (!ok) failed += 1;
         }
         if (failed > 0) {
@@ -300,23 +344,19 @@ export function OrdersBoard({
 
   async function moveOrder(orderId: string, status: OrderStatus) {
     if (readOnly) return;
-    const previous = orders;
     const order = orders.find((o) => o.id === orderId);
-    // "Pagada" means fully paid by definition — settle the balance
-    // automatically so the order never shows a pending balance while
-    // marked as paid.
-    const extraUpdate = status === "pagada" && order ? { paid_cents: order.total_cents } : {};
-
-    setOrders((prev) =>
-      prev.map((o) => (o.id === orderId ? { ...o, status, ...extraUpdate } : o))
-    );
-    const { error: err } = await supabase
-      .from("service_orders")
-      .update({ status, ...extraUpdate })
-      .eq("id", orderId);
-    if (err) {
-      setOrders(previous);
-      toast({ title: "No se pudo mover la orden", description: err.message, variant: "danger" });
+    if (!order || order.status === status) return;
+    if (status === "pagada" && getOrderBalance(order) > 0) {
+      toast({ title: "Registra el saldo para marcar la orden como pagada", variant: "default" });
+      setPaymentOrderId(orderId);
+      return;
+    }
+    const { data, error: err } = await supabase.from("service_orders")
+      .update({ status }).eq("id", orderId).is("deleted_at", null).select("*").maybeSingle();
+    if (err || !data) {
+      toast({ title: "No se pudo mover la orden", description: err?.message, variant: "danger" });
+    } else {
+      updatePaidOrder(data as ServiceOrder);
     }
   }
 
@@ -379,6 +419,11 @@ export function OrdersBoard({
         <ActionMenu
           label={`Más acciones para ${order.order_number}`}
           items={[
+            {
+              label: "Abonos",
+              icon: <IconDeal width={16} height={16} />,
+              onSelect: () => setPaymentOrderId(order.id),
+            },
             {
               label: "Imprimir garantía",
               icon: <IconPrinter width={16} height={16} />,
@@ -770,16 +815,29 @@ export function OrdersBoard({
         )}
       </div>
 
-      <OrderForm
-        key={editing?.id ?? "new"}
-        open={formOpen}
-        onClose={closeOrderForm}
-        onSubmit={handleSubmit}
-        order={editing}
-        defaultStatus={defaultStatus}
-        shopId={shopId}
-        readOnly={readOnly}
-      />
+      {formOpen && (
+        <OrderForm
+          key={editing?.id ?? "new"}
+          open
+          onClose={closeOrderForm}
+          onSubmit={handleSubmit}
+          order={editing}
+          defaultStatus={defaultStatus}
+          shopId={shopId}
+          readOnly={readOnly}
+        />
+      )}
+
+      {paymentOrder && (
+        <OrderPaymentsModal
+          key={paymentOrder.id}
+          order={paymentOrder}
+          onClose={closePayments}
+          onOrderChange={updatePaidOrder}
+          readOnly={readOnly}
+          isAdmin={isAdmin}
+        />
+      )}
 
       <ConfirmDialog
         open={!!deleting}

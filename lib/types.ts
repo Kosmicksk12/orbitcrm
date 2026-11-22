@@ -49,6 +49,8 @@ export interface ServiceOrder {
   status: OrderStatus;
   total_cents: number;
   paid_cents: number;
+  legacy_paid_cents?: number | null;
+  legacy_payment_method?: PaymentMethod | null;
   cost_cents: number;
   payment_method: PaymentMethod | null;
   warranty_days: number;
@@ -56,6 +58,17 @@ export interface ServiceOrder {
   deleted_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface OrderPayment {
+  id: string;
+  order_id: string | null;
+  order_number: string;
+  payment_date: string;
+  payment_method: PaymentMethod;
+  amount_cents: number;
+  reverses_id: string | null;
+  created_at: string;
 }
 
 /** A client is not its own table — it's every service_orders row for a given

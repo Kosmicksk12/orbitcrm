@@ -243,7 +243,8 @@ export default async function DashboardPage(
             Reparaciones, saldos e inventario de tu taller.
           </p>
         </div>
-        {canCreateOrder && (
+        <div className="flex flex-wrap items-center gap-2">
+          {canCreateOrder && (
           <Link
             href="/orders?nueva=1"
             className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg bg-white px-4 text-sm font-semibold text-accent-700 transition-colors hover:bg-accent-50"
@@ -251,7 +252,12 @@ export default async function DashboardPage(
             <IconPlus width={18} height={18} aria-hidden />
             Nueva orden
           </Link>
-        )}
+          )}
+          <Link href="/cash" className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg border border-white/30 px-4 text-sm font-semibold text-white transition-colors hover:bg-white/10">
+            <IconDeal width={17} height={17} aria-hidden />
+            Caja diaria
+          </Link>
+        </div>
       </section>
 
       <section aria-labelledby="operacion-heading" className="space-y-3">

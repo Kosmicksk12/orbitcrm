@@ -5,6 +5,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Input, Textarea, Select, FieldWrapper } from "@/components/ui/Field";
 import { EXPENSE_CATEGORIES, type Expense } from "@/lib/types";
+import { reportDateKey } from "@/lib/reportingPeriod";
 
 export interface ExpenseFormValues {
   category: string;
@@ -12,17 +13,6 @@ export interface ExpenseFormValues {
   amount: string;
   expense_date: string;
 }
-
-function today() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-const EMPTY: ExpenseFormValues = {
-  category: "Repuestos",
-  description: "",
-  amount: "",
-  expense_date: today(),
-};
 
 export function ExpenseForm({
   open,
@@ -43,10 +33,13 @@ export function ExpenseForm({
           amount: (expense.amount_cents / 100).toString(),
           expense_date: expense.expense_date,
         }
-      : EMPTY
+      : { category: "Repuestos", description: "", amount: "", expense_date: reportDateKey() }
   );
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const categories = expense?.category && !EXPENSE_CATEGORIES.includes(expense.category)
+    ? [...EXPENSE_CATEGORIES, expense.category]
+    : EXPENSE_CATEGORIES;
 
   function update<K extends keyof ExpenseFormValues>(key: K, value: ExpenseFormValues[K]) {
     setValues((v) => ({ ...v, [key]: value }));
@@ -62,7 +55,6 @@ export function ExpenseForm({
     setLoading(true);
     try {
       await onSubmit(values);
-      if (!expense) setValues(EMPTY);
     } finally {
       setLoading(false);
     }
@@ -90,7 +82,7 @@ export function ExpenseForm({
         <div className="grid grid-cols-2 gap-3">
           <FieldWrapper label="Categoría" htmlFor="category">
             <Select id="category" value={values.category} onChange={(e) => update("category", e.target.value)}>
-              {EXPENSE_CATEGORIES.map((c) => (
+              {categories.map((c) => (
                 <option key={c} value={c}>
                   {c}
                 </option>
@@ -115,6 +107,7 @@ export function ExpenseForm({
           <Input
             id="expense_date"
             type="date"
+            className="text-base sm:text-sm"
             value={values.expense_date}
             onChange={(e) => update("expense_date", e.target.value)}
           />

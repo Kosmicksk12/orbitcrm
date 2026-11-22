@@ -23,6 +23,7 @@ export function formatDate(iso: string) {
     day: "2-digit",
     month: "short",
     year: "numeric",
+    timeZone: /^\d{4}-\d{2}-\d{2}$/.test(iso) ? "UTC" : undefined,
   }).format(new Date(iso));
 }
 
