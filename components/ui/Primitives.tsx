@@ -18,17 +18,17 @@ type BadgeTone = "neutral" | "accent" | "success" | "warning" | "danger";
 const TONE_STYLES: Record<BadgeTone, string> = {
   neutral: "bg-bg dark:bg-white/5 text-ink-muted dark:text-ink-dark-muted",
   accent: "bg-accent-50 dark:bg-accent/15 text-accent-700 dark:text-accent-400",
-  success: "bg-success-soft dark:bg-success/15 text-success",
-  warning: "bg-warning-soft dark:bg-warning/15 text-warning",
-  danger: "bg-danger-soft dark:bg-danger/15 text-danger",
+  success: "bg-success-soft text-success dark:bg-emerald-400/15 dark:text-emerald-300",
+  warning: "bg-warning-soft text-warning dark:bg-amber-400/15 dark:text-amber-300",
+  danger: "bg-danger-soft text-danger dark:bg-red-400/15 dark:text-red-300",
 };
 
 const DOT_STYLES: Record<BadgeTone, string> = {
   neutral: "bg-ink-muted/60 dark:bg-ink-dark-muted/60",
-  accent: "bg-accent",
-  success: "bg-success",
-  warning: "bg-warning",
-  danger: "bg-danger",
+  accent: "bg-accent dark:bg-accent-400",
+  success: "bg-success dark:bg-emerald-300",
+  warning: "bg-warning dark:bg-amber-300",
+  danger: "bg-danger dark:bg-red-300",
 };
 
 export function Badge({

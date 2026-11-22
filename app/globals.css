@@ -4,8 +4,13 @@
 
 @layer base {
   html {
+    color-scheme: light;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
+  }
+
+  html.dark {
+    color-scheme: dark;
   }
 
   body {
@@ -52,6 +57,12 @@
 }
 
 @layer utilities {
+  .dashboard-intro {
+    background:
+      radial-gradient(ellipse at 95% 0%, #3057b9 0%, transparent 60%),
+      linear-gradient(120deg, #111d38 20%, #203b79 100%);
+  }
+
   .skeleton {
     @apply bg-line/60 dark:bg-line-dark/60 rounded-md;
     background-image: linear-gradient(
@@ -70,6 +81,12 @@
       rgba(255, 255, 255, 0.06),
       transparent
     );
+  }
+}
+
+@media (max-width: 767px) {
+  body:has(.dashboard-mobile-nav) .toast-viewport {
+    bottom: 4rem;
   }
 }
 

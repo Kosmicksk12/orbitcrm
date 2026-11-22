@@ -133,7 +133,7 @@ export function NotificationBell() {
         aria-label={totalCount > 0 ? `Notificaciones (${totalCount})` : "Notificaciones"}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="relative flex h-9 w-9 items-center justify-center rounded-full text-ink-muted hover:bg-black/5 hover:text-ink dark:hover:bg-white/10 dark:hover:text-ink-dark"
+        className="relative flex h-11 w-11 items-center justify-center rounded-lg text-ink-muted hover:bg-bg hover:text-ink dark:text-ink-dark-muted dark:hover:bg-white/10 dark:hover:text-ink-dark"
       >
         <IconBell width={19} height={19} />
         {loaded && totalCount > 0 && (
@@ -144,7 +144,7 @@ export function NotificationBell() {
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-11 z-20 w-72 animate-fade-in rounded-xl border border-line bg-surface p-1.5 shadow-popover dark:border-line-dark dark:bg-surface-dark sm:w-80"
+          className="fixed inset-x-3 top-[calc(4rem+env(safe-area-inset-top))] z-20 mt-2 animate-fade-in rounded-xl border border-line bg-surface p-1.5 shadow-popover dark:border-line-dark dark:bg-surface-dark md:absolute md:inset-x-auto md:right-0 md:top-full md:w-80"
         >
           <p className="px-2.5 py-2 text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-ink-dark-muted">
             Notificaciones

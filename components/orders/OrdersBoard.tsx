@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useShop } from "@/components/shop/ShopContext";
 import { useToast } from "@/components/ui/Toaster";
@@ -29,7 +30,6 @@ import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { orderWhatsAppMessage } from "@/lib/whatsapp";
 import { uploadOrderPhoto } from "@/lib/orderPhotos";
 import { exportToExcel } from "@/lib/export";
-import { consumePendingSearch } from "@/lib/searchBridge";
 import { useWriteGuard } from "@/hooks/useWriteGuard";
 
 type View = "kanban" | "list";
@@ -44,7 +44,8 @@ const STATUS_ACCENT: Record<OrderStatus, string> = {
   pagada: "bg-success",
 };
 
-export function OrdersBoard() {
+export function OrdersBoard({ initialOrderId, startNewOrder }: { initialOrderId: string; startNewOrder: boolean }) {
+  const router = useRouter();
   const supabase = createClient();
   const { toast } = useToast();
   const { shopId, isAdmin } = useShop();
@@ -54,7 +55,7 @@ export function OrdersBoard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [query, setQuery] = useState("");
-  const [view, setView] = useState<View>("kanban");
+  const [view, setView] = useState<View>("list");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("todos");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -66,7 +67,24 @@ export function OrdersBoard() {
   const [dragOverStatus, setDragOverStatus] = useState<OrderStatus | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
 
-  async function load() {
+  function openOrder(order: ServiceOrder) {
+    setEditing(order);
+    setFormOpen(true);
+  }
+
+  function newOrder(status: OrderStatus = "recibido") {
+    setEditing(null);
+    setDefaultStatus(status);
+    setFormOpen(true);
+  }
+
+  const closeOrderForm = useCallback(() => {
+    setFormOpen(false);
+    setEditing(null);
+    if (initialOrderId || startNewOrder) router.replace("/orders", { scroll: false });
+  }, [initialOrderId, router, startNewOrder]);
+
+  async function load(openLinkedOrder = false) {
     setLoading(true);
     setError(false);
     const { data, error: err } = await supabase
@@ -74,18 +92,28 @@ export function OrdersBoard() {
       .select("*")
       .is("deleted_at", null)
       .order("created_at", { ascending: false });
-    if (err) setError(true);
-    else setOrders((data ?? []) as ServiceOrder[]);
+    if (err) {
+      setError(true);
+    } else {
+      const loadedOrders = (data ?? []) as ServiceOrder[];
+      setOrders(loadedOrders);
+      if (openLinkedOrder && initialOrderId && !startNewOrder) {
+        const order = loadedOrders.find((item) => item.id === initialOrderId);
+        if (order) {
+          openOrder(order);
+        } else {
+          toast({ title: "No encontramos la orden", variant: "danger" });
+          router.replace("/orders", { scroll: false });
+        }
+      }
+    }
     setLoading(false);
   }
 
   useEffect(() => {
-    load();
-    const pending = consumePendingSearch("orders");
-    if (pending) {
-      setQuery(pending);
-      setView("list");
-    }
+    if (!initialOrderId && window.matchMedia("(min-width: 1024px) and (hover: hover)").matches) setView("kanban");
+    if (startNewOrder && !readOnly) newOrder();
+    void load(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -114,6 +142,7 @@ export function OrdersBoard() {
     () => (statusFilter === "todos" ? searched : searched.filter((o) => o.status === statusFilter)),
     [searched, statusFilter]
   );
+  const visibleOrders = view === "list" ? listRows : searched;
 
   async function handleSubmit(values: OrderFormValues, stagedPhotos: File[]) {
     if (readOnly) return;
@@ -176,9 +205,8 @@ export function OrdersBoard() {
       }
     }
 
-    setFormOpen(false);
-    setEditing(null);
-    load();
+    closeOrderForm();
+    if (!initialOrderId && !startNewOrder) void load();
   }
 
   async function handleDelete() {
@@ -219,7 +247,7 @@ export function OrdersBoard() {
   }
 
   function handleExport() {
-    const rows = (statusFilter === "todos" ? searched : listRows).map((o) => ({
+    const rows = visibleOrders.map((o) => ({
       "N.º de orden": o.order_number,
       Cliente: o.client_name,
       Teléfono: o.client_phone,
@@ -245,147 +273,183 @@ export function OrdersBoard() {
     toast({ title: `${rows.length} órdenes exportadas`, variant: "success" });
   }
 
+  function renderStatus(order: ServiceOrder, className?: string) {
+    return (
+      <Select
+        value={order.status}
+        disabled={readOnly}
+        onChange={(e) => moveOrder(order.id, e.target.value as OrderStatus)}
+        aria-label={`Cambiar estado de ${order.order_number}`}
+        className={cn("h-10 py-1 text-xs font-semibold", className)}
+      >
+        {ORDER_STATUSES.map((status) => (
+          <option key={status.id} value={status.id}>{status.label}</option>
+        ))}
+      </Select>
+    );
+  }
+
+  function renderOrderActions(order: ServiceOrder) {
+    return (
+      <div className="relative z-[1] flex shrink-0 items-center gap-1">
+        <WhatsAppLink
+          phone={order.client_phone}
+          clientName={order.client_name}
+          message={orderWhatsAppMessage(order)}
+          context="orden"
+          shopId={order.shop_id}
+          orderId={order.id}
+          orderNumber={order.order_number}
+          className="grid h-9 w-9 place-items-center rounded-lg text-ink-muted hover:bg-accent-50 hover:text-accent dark:text-ink-dark-muted dark:hover:bg-accent/15 dark:hover:text-accent-400"
+        />
+        <ActionMenu
+          label={`Más acciones para ${order.order_number}`}
+          items={[
+            {
+              label: "Imprimir garantía",
+              icon: <IconPrinter width={16} height={16} />,
+              onSelect: () => window.open(`/orders/${order.id}/warranty`, "_blank", "noopener,noreferrer"),
+            },
+            {
+              label: "Mover a papelera",
+              icon: <IconTrash width={16} height={16} />,
+              danger: true,
+              disabled: !isAdmin || readOnly,
+              disabledReason: readOnly
+                ? "Tu prueba terminó. Suscríbete para hacer cambios."
+                : "Solo un administrador puede mover órdenes a la papelera.",
+              onSelect: () => setDeleting(order),
+            },
+          ]}
+        />
+      </div>
+    );
+  }
+
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full min-w-0 flex-col">
       <PageHeader
         title="Órdenes de servicio"
-        description={`${orders.length} ${orders.length === 1 ? "orden" : "órdenes"} registradas`}
+        description={
+          loading ? "Cargando órdenes…" : error ? undefined :
+            `${orders.length} ${orders.length === 1 ? "orden registrada" : "órdenes registradas"}`
+        }
         actions={
-          <div className="flex items-center gap-2">
-            <div className="flex rounded-xl border border-line p-0.5 dark:border-line-dark">
-              <button
-                onClick={() => setView("kanban")}
-                aria-label="Ver como tablero"
-                aria-pressed={view === "kanban"}
-                className={cn(
-                  "flex h-8 w-8 items-center justify-center rounded-lg transition-colors",
-                  view === "kanban"
-                    ? "bg-accent-50 text-accent dark:bg-accent/15"
-                    : "text-ink-muted hover:bg-bg dark:hover:bg-white/5"
-                )}
-              >
-                <IconLayoutGrid width={16} height={16} />
-              </button>
-              <button
-                onClick={() => setView("list")}
-                aria-label="Ver como lista"
-                aria-pressed={view === "list"}
-                className={cn(
-                  "flex h-8 w-8 items-center justify-center rounded-lg transition-colors",
-                  view === "list"
-                    ? "bg-accent-50 text-accent dark:bg-accent/15"
-                    : "text-ink-muted hover:bg-bg dark:hover:bg-white/5"
-                )}
-              >
-                <IconList width={16} height={16} />
-              </button>
-            </div>
-            <Button variant="secondary" onClick={() => setTrashOpen(true)}>
-              <IconTrash width={16} height={16} />
-              <span className="hidden sm:inline">Papelera</span>
-            </Button>
-            <Button variant="secondary" onClick={handleExport}>
-              <IconDownload width={16} height={16} />
-              <span className="hidden sm:inline">Exportar</span>
-            </Button>
-            <Button
-              disabled={readOnly}
-              onClick={() => {
-                setEditing(null);
-                setDefaultStatus("recibido");
-                setFormOpen(true);
-              }}
-            >
-              <IconPlus width={16} height={16} />
-              Nueva orden
-            </Button>
-          </div>
+          <Button className="min-h-11" disabled={readOnly} onClick={() => newOrder()}>
+            <IconPlus width={17} height={17} aria-hidden />
+            Nueva orden
+          </Button>
         }
       />
 
-      <div className="space-y-3 border-b border-line px-4 py-3 dark:border-line-dark sm:px-6">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="relative max-w-sm flex-1">
-            <IconSearch
-              width={16}
-              height={16}
-              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-muted"
-            />
-            <Input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar orden, cliente, equipo…"
-              className="pl-9"
-              aria-label="Buscar órdenes"
-            />
+      <div className="px-4 pt-4 sm:px-6 sm:pt-6">
+        <Card className="space-y-3 p-3 sm:p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="inline-flex rounded-lg border border-line bg-bg p-0.5 dark:border-line-dark dark:bg-bg-dark" role="group" aria-label="Vista de órdenes">
+              {([
+                { id: "list", label: "Lista", icon: IconList },
+                { id: "kanban", label: "Tablero", icon: IconLayoutGrid },
+              ] as const).map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setView(id)}
+                  aria-pressed={view === id}
+                  className={cn(
+                    "inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-colors sm:px-3 sm:text-sm",
+                    view === id
+                      ? "bg-surface text-accent shadow-card dark:bg-surface-dark dark:text-accent-400"
+                      : "text-ink-muted hover:text-ink dark:text-ink-dark-muted dark:hover:text-ink-dark"
+                  )}
+                >
+                  <Icon width={16} height={16} aria-hidden />
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" className="px-2.5 sm:px-3" onClick={handleExport} disabled={loading || error} aria-label="Exportar órdenes">
+                <IconDownload width={16} height={16} aria-hidden />
+                <span className="hidden sm:inline">Exportar</span>
+              </Button>
+              <Button variant="secondary" className="px-2.5 sm:px-3" onClick={() => setTrashOpen(true)} aria-label="Papelera">
+                <IconTrash width={16} height={16} aria-hidden />
+                <span className="hidden sm:inline">Papelera</span>
+              </Button>
+            </div>
           </div>
-          <div className="flex items-center gap-1.5">
-            <Input
-              type="date"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-              aria-label="Desde"
-              className="w-[9.5rem] text-xs"
-            />
-            <span className="text-xs text-ink-muted dark:text-ink-dark-muted">–</span>
-            <Input
-              type="date"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-              aria-label="Hasta"
-              className="w-[9.5rem] text-xs"
-            />
-            {(dateFrom || dateTo) && (
+
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-end">
+            <div className="relative min-w-0 flex-1 sm:min-w-52">
+              <IconSearch
+                width={16}
+                height={16}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted"
+                aria-hidden
+              />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Orden, cliente o equipo"
+                className="h-11 pl-9 text-base sm:text-sm"
+                aria-label="Buscar órdenes"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:w-[19rem]">
+              <label className="min-w-0 space-y-1 text-xs font-medium text-ink-muted dark:text-ink-dark-muted">
+                <span>Desde</span>
+                <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="block h-11 min-w-0 px-1.5 text-base font-normal tracking-tight sm:px-2 sm:text-sm sm:tracking-normal" />
+              </label>
+              <label className="min-w-0 space-y-1 text-xs font-medium text-ink-muted dark:text-ink-dark-muted">
+                <span>Hasta</span>
+                <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="block h-11 min-w-0 px-1.5 text-base font-normal tracking-tight sm:px-2 sm:text-sm sm:tracking-normal" />
+              </label>
+            </div>
+            {(query || dateFrom || dateTo || (view === "list" && statusFilter !== "todos")) && (
               <button
+                type="button"
                 onClick={() => {
+                  setQuery("");
                   setDateFrom("");
                   setDateTo("");
+                  setStatusFilter("todos");
                 }}
-                className="text-xs font-medium text-accent hover:underline"
+                className="min-h-9 self-start px-1 text-sm font-semibold text-accent hover:underline dark:text-accent-400 sm:self-end"
               >
-                Limpiar
+                Limpiar filtros
               </button>
             )}
           </div>
-        </div>
 
-        {view === "list" && (
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              onClick={() => setStatusFilter("todos")}
-              className={cn(
-                "rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
-                statusFilter === "todos"
-                  ? "bg-ink text-white dark:bg-white dark:text-ink"
-                  : "bg-bg text-ink-muted hover:bg-line dark:bg-white/5 dark:text-ink-dark-muted"
-              )}
-            >
-              Todos
-            </button>
-            {ORDER_STATUSES.map((s) => (
-              <button
-                key={s.id}
-                onClick={() => setStatusFilter(s.id)}
-                className={cn(
-                  "rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
-                  statusFilter === s.id
-                    ? "bg-ink text-white dark:bg-white dark:text-ink"
-                    : "bg-bg text-ink-muted hover:bg-line dark:bg-white/5 dark:text-ink-dark-muted"
-                )}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
-        )}
+          {view === "list" && (
+            <div role="group" aria-label="Filtrar por estado" className="flex flex-wrap gap-1.5 border-t border-line pt-3 dark:border-line-dark">
+              {[{ id: "todos" as const, label: "Todos" }, ...ORDER_STATUSES].map((status) => (
+                <button
+                  key={status.id}
+                  type="button"
+                  onClick={() => setStatusFilter(status.id)}
+                  aria-pressed={statusFilter === status.id}
+                  className={cn(
+                    "min-h-8 rounded-full px-3 text-xs font-semibold transition-colors",
+                    statusFilter === status.id
+                      ? "bg-accent-50 text-accent-700 dark:bg-accent/20 dark:text-accent-400"
+                      : "bg-bg text-ink-muted hover:bg-line dark:bg-white/5 dark:text-ink-dark-muted dark:hover:bg-white/10"
+                  )}
+                >
+                  {status.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </Card>
       </div>
 
-      <div className="flex-1 overflow-x-auto p-4 sm:p-6">
+      <div className="min-w-0 flex-1 p-4 sm:p-6">
         {loading ? (
           view === "kanban" ? (
-            <div className="flex gap-4">
+            <div className="flex gap-4 overflow-hidden">
               {ORDER_STATUSES.map((s) => (
-                <div key={s.id} className="w-72 shrink-0 space-y-3">
+                <div key={s.id} className="w-64 shrink-0 space-y-3">
                   <Skeleton className="h-5 w-24" />
                   <Skeleton className="h-28 w-full rounded-xl" />
                   <Skeleton className="h-28 w-full rounded-xl" />
@@ -400,7 +464,7 @@ export function OrdersBoard() {
             </Card>
           )
         ) : error ? (
-          <ErrorState message="No pudimos cargar tus órdenes." onRetry={load} />
+          <ErrorState message="No pudimos cargar tus órdenes." onRetry={() => void load(true)} />
         ) : orders.length === 0 ? (
           <Card>
             <EmptyState
@@ -408,139 +472,122 @@ export function OrdersBoard() {
               title="Aún no tienes órdenes"
               description="Registra el primer equipo que ingresa al taller."
               action={
-                <Button size="sm" disabled={readOnly} onClick={() => setFormOpen(true)}>
+                <Button size="sm" disabled={readOnly} onClick={() => newOrder()}>
                   <IconPlus width={16} height={16} />
                   Nueva orden
                 </Button>
               }
             />
           </Card>
+        ) : visibleOrders.length === 0 ? (
+          <Card>
+            <EmptyState
+              icon={<IconSearch width={22} height={22} />}
+              title="No encontramos órdenes"
+              description="Cambia la búsqueda o los filtros para ver más resultados."
+            />
+          </Card>
         ) : view === "list" ? (
-          <Card className="overflow-x-auto">
-            {listRows.length === 0 ? (
-              <EmptyState
-                icon={<IconWrench width={22} height={22} />}
-                title="Sin órdenes en este estado"
-                description="Prueba con otra pestaña o búsqueda."
-              />
-            ) : (
-              <table className="w-full min-w-[760px] text-sm">
-                <thead>
-                  <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-muted dark:border-line-dark dark:text-ink-dark-muted">
-                    <th className="px-5 py-3 font-medium">Orden</th>
-                    <th className="px-3 py-3 font-medium">Cliente</th>
-                    <th className="px-3 py-3 font-medium">Equipo</th>
-                    <th className="px-3 py-3 font-medium">Fecha</th>
-                    <th className="px-3 py-3 font-medium">Total</th>
-                    <th className="px-3 py-3 font-medium">Ganancia</th>
-                    <th className="px-3 py-3 font-medium">Saldo</th>
-                    <th className="px-3 py-3 font-medium">Estado</th>
-                    <th className="px-3 py-3 font-medium text-right">Acciones</th>
+          <>
+            <ul className="grid gap-3 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2 xl:hidden">
+              {listRows.map((order) => {
+                const balance = order.total_cents - order.paid_cents;
+                const device = [order.device_brand, order.device_model].filter(Boolean).join(" ") || "Sin equipo registrado";
+                return (
+                  <li key={order.id} className="min-w-0">
+                    <Card className="flex h-full flex-col gap-3 p-3.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <button type="button" onClick={() => openOrder(order)} className="min-w-0 text-left hover:underline">
+                          <span className="block text-xs font-semibold text-accent dark:text-accent-400">{order.order_number}</span>
+                          <span className="mt-0.5 block break-words text-sm font-semibold">{order.client_name}</span>
+                          <span className="block break-words text-xs text-ink-muted dark:text-ink-dark-muted">{device}</span>
+                        </button>
+                        {renderOrderActions(order)}
+                      </div>
+                      <dl className="grid grid-cols-3 gap-2 rounded-lg bg-bg p-2.5 dark:bg-bg-dark">
+                        <div>
+                          <dt className="text-xs text-ink-muted dark:text-ink-dark-muted">Total</dt>
+                          <dd className="break-words text-xs font-semibold tabular-nums">{formatCurrency(order.total_cents)}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-xs text-ink-muted dark:text-ink-dark-muted">Margen</dt>
+                          <dd className="break-words text-xs font-semibold tabular-nums">{formatCurrency(order.total_cents - order.cost_cents)}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-xs text-ink-muted dark:text-ink-dark-muted">Saldo</dt>
+                          <dd className={cn("break-words text-xs font-semibold tabular-nums", balance > 0 && "text-warning dark:text-amber-300")}>
+                            {formatCurrency(balance)}
+                          </dd>
+                        </div>
+                      </dl>
+                      <div className="mt-auto flex flex-wrap items-center justify-between gap-2">
+                        <time dateTime={order.created_at} className="text-xs text-ink-muted dark:text-ink-dark-muted">
+                          {formatDate(order.created_at)}
+                        </time>
+                        {renderStatus(order, "w-36")}
+                      </div>
+                    </Card>
+                  </li>
+                );
+              })}
+            </ul>
+
+            <Card className="hidden overflow-x-auto xl:block">
+              <table className="w-full min-w-[900px] text-sm">
+                <thead className="bg-bg/60 dark:bg-white/[0.03]">
+                  <tr className="border-b border-line text-left text-xs text-ink-muted dark:border-line-dark dark:text-ink-dark-muted">
+                    <th scope="col" className="px-4 py-3 font-semibold">Orden</th>
+                    <th scope="col" className="px-3 py-3 font-semibold">Cliente y equipo</th>
+                    <th scope="col" className="px-3 py-3 font-semibold">Fecha</th>
+                    <th scope="col" className="px-3 py-3 text-right font-semibold">Total</th>
+                    <th scope="col" className="px-3 py-3 text-right font-semibold">Margen</th>
+                    <th scope="col" className="px-3 py-3 text-right font-semibold">Saldo</th>
+                    <th scope="col" className="px-3 py-3 font-semibold">Estado</th>
+                    <th scope="col" className="px-3 py-3 text-right font-semibold">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line dark:divide-line-dark">
-                  {listRows.map((o) => {
-                    const balance = o.total_cents - o.paid_cents;
-                    const device = [o.device_brand, o.device_model].filter(Boolean).join(" ") || "—";
+                  {listRows.map((order) => {
+                    const balance = order.total_cents - order.paid_cents;
+                    const device = [order.device_brand, order.device_model].filter(Boolean).join(" ") || "Sin equipo registrado";
                     return (
-                      <tr
-                        key={o.id}
-                        onClick={() => {
-                          setEditing(o);
-                          setFormOpen(true);
-                        }}
-                        className="cursor-pointer transition-colors hover:bg-bg dark:hover:bg-white/5"
-                      >
-                        <td className="px-5 py-3 font-mono text-xs font-medium text-accent">
-                          {o.order_number}
+                      <tr key={order.id} onClick={() => openOrder(order)} className="cursor-pointer transition-colors hover:bg-bg/70 dark:hover:bg-white/5">
+                        <td className="whitespace-nowrap px-4 py-3">
+                          <button type="button" onClick={(event) => { event.stopPropagation(); openOrder(order); }} className="text-xs font-semibold text-accent hover:underline dark:text-accent-400">
+                            {order.order_number}
+                          </button>
                         </td>
-                        <td className="px-3 py-3 text-ink dark:text-ink-dark">{o.client_name}</td>
-                        <td className="px-3 py-3 text-ink-muted dark:text-ink-dark-muted">{device}</td>
-                        <td className="px-3 py-3 text-ink-muted dark:text-ink-dark-muted">
-                          {formatDate(o.created_at)}
+                        <td className="px-3 py-3">
+                          <p className="font-medium">{order.client_name}</p>
+                          <p className="text-xs text-ink-muted dark:text-ink-dark-muted">{device}</p>
                         </td>
-                        <td className="px-3 py-3 font-mono text-ink dark:text-ink-dark">
-                          {formatCurrency(o.total_cents)}
+                        <td className="whitespace-nowrap px-3 py-3 text-ink-muted dark:text-ink-dark-muted">{formatDate(order.created_at)}</td>
+                        <td className="whitespace-nowrap px-3 py-3 text-right font-medium tabular-nums">{formatCurrency(order.total_cents)}</td>
+                        <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums">{formatCurrency(order.total_cents - order.cost_cents)}</td>
+                        <td className={cn("whitespace-nowrap px-3 py-3 text-right tabular-nums", balance > 0 && "font-medium text-warning dark:text-amber-300")}>
+                          {formatCurrency(balance)}
                         </td>
-                        <td className="px-3 py-3 font-mono text-success">
-                          {formatCurrency(o.total_cents - o.cost_cents)}
-                        </td>
-                        <td className="px-3 py-3 font-mono">
-                          <span className={balance > 0 ? "text-warning" : "text-ink dark:text-ink-dark"}>
-                            {formatCurrency(balance)}
-                          </span>
-                        </td>
-                        <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
-                          <Select
-                            value={o.status}
-                            disabled={readOnly}
-                            onChange={(e) => moveOrder(o.id, e.target.value as OrderStatus)}
-                            aria-label={`Cambiar estado de ${o.order_number}`}
-                            className={cn(
-                              "h-8 w-40 py-1 text-xs font-medium",
-                              o.status === "pagada" || o.status === "entregado"
-                                ? "text-success"
-                                : "text-accent"
-                            )}
-                          >
-                            {ORDER_STATUSES.map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.label}
-                              </option>
-                            ))}
-                          </Select>
-                        </td>
-                        <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
-                          <div className="flex justify-end gap-1">
-                            <WhatsAppLink
-                              phone={o.client_phone}
-                              clientName={o.client_name}
-                              message={orderWhatsAppMessage(o)}
-                              context="orden"
-                              shopId={o.shop_id}
-                              orderId={o.id}
-                              orderNumber={o.order_number}
-                              className="rounded-lg p-2 text-ink-muted hover:bg-accent-50 hover:text-accent dark:hover:bg-accent/10"
-                            />
-                            <ActionMenu
-                              label={`Más acciones para ${o.order_number}`}
-                              items={[
-                                {
-                                  label: "Imprimir garantía",
-                                  icon: <IconPrinter width={16} height={16} />,
-                                  onSelect: () => window.open(`/orders/${o.id}/warranty`, "_blank"),
-                                },
-                                {
-                                  label: "Mover a papelera",
-                                  icon: <IconTrash width={16} height={16} />,
-                                  danger: true,
-                                  disabled: !isAdmin || readOnly,
-                                  disabledReason: readOnly
-                                    ? "Tu prueba terminó — suscríbete para hacer cambios"
-                                    : "Solo un administrador puede mover órdenes a la papelera",
-                                  onSelect: () => setDeleting(o),
-                                },
-                              ]}
-                            />
-                          </div>
+                        <td className="px-3 py-3" onClick={(event) => event.stopPropagation()}>{renderStatus(order, "w-36")}</td>
+                        <td className="px-3 py-3" onClick={(event) => event.stopPropagation()}>
+                          <div className="flex justify-end">{renderOrderActions(order)}</div>
                         </td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
-            )}
-          </Card>
+            </Card>
+          </>
         ) : (
-          <div className="flex gap-4">
+          <div className="flex items-start gap-3 overflow-x-auto px-1 pb-3 sm:gap-4" tabIndex={0} role="region" aria-label="Tablero de órdenes por estado">
             {columns.map((col) => {
               const columnTotal = col.orders.reduce((sum, o) => sum + o.total_cents, 0);
               return (
                 <div
                   key={col.id}
                   className={cn(
-                    "w-72 shrink-0 rounded-2xl border border-transparent bg-black/5 p-2 transition-colors dark:bg-white/5",
-                    dragOverStatus === col.id && "border-accent/40 bg-accent-50/60 dark:bg-accent/5"
+                    "w-64 shrink-0 rounded-2xl border border-line bg-white/45 p-2.5 transition-colors dark:border-line-dark dark:bg-white/[0.03] sm:w-72",
+                    dragOverStatus === col.id && "border-accent/40 bg-accent-50/60 dark:border-accent-400/40 dark:bg-accent/10"
                   )}
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -576,77 +623,38 @@ export function OrdersBoard() {
                           key={o.id}
                           draggable={!readOnly}
                           onDragStart={(e) => e.dataTransfer.setData("text/order-id", o.id)}
-                          onClick={() => {
-                            setEditing(o);
-                            setFormOpen(true);
-                          }}
-                          role="button"
-                          tabIndex={0}
-                          className="group cursor-grab rounded-xl border border-line bg-surface p-3.5 shadow-card transition-shadow hover:shadow-raised active:cursor-grabbing dark:border-line-dark dark:bg-surface-dark"
+                          className={cn(
+                            "relative isolate rounded-xl border border-line bg-surface p-3 shadow-card transition-colors hover:border-accent/40 dark:border-line-dark dark:bg-surface-dark dark:hover:border-accent-400/40",
+                            !readOnly && "active:cursor-grabbing"
+                          )}
                         >
-                          <div className="flex items-start justify-between gap-2">
-                            <span className="font-mono text-xs font-medium text-accent">
-                              {o.order_number}
-                            </span>
-                            <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100">
-                              <WhatsAppLink
-                                phone={o.client_phone}
-                                clientName={o.client_name}
-                                message={orderWhatsAppMessage(o)}
-                                context="orden"
-                                shopId={o.shop_id}
-                                orderId={o.id}
-                                orderNumber={o.order_number}
-                                iconSize={14}
-                                onClick={(e) => e.stopPropagation()}
-                                className="rounded-md p-1 text-ink-muted hover:bg-accent-50 hover:text-accent dark:hover:bg-accent/10"
-                              />
-                              <div onClick={(e) => e.stopPropagation()}>
-                                <ActionMenu
-                                  label={`Más acciones para ${o.order_number}`}
-                                  items={[
-                                    {
-                                      label: "Imprimir garantía",
-                                      icon: <IconPrinter width={16} height={16} />,
-                                      onSelect: () => window.open(`/orders/${o.id}/warranty`, "_blank"),
-                                    },
-                                    {
-                                      label: "Mover a papelera",
-                                      icon: <IconTrash width={16} height={16} />,
-                                      danger: true,
-                                      disabled: !isAdmin || readOnly,
-                                      disabledReason: readOnly
-                                        ? "Tu prueba terminó — suscríbete para hacer cambios"
-                                        : "Solo un administrador puede mover órdenes a la papelera",
-                                      onSelect: () => setDeleting(o),
-                                    },
-                                  ]}
-                                />
-                              </div>
-                            </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-accent dark:text-accent-400">{o.order_number}</span>
+                            {renderOrderActions(o)}
                           </div>
-                          <p className="mt-1.5 text-sm font-medium text-ink dark:text-ink-dark">
+                          <button
+                            type="button"
+                            onClick={() => openOrder(o)}
+                            aria-label={`Abrir ${o.order_number} de ${o.client_name}`}
+                            className="after:absolute after:inset-0 after:rounded-xl text-left text-sm font-semibold hover:underline"
+                          >
                             {o.client_name}
-                          </p>
+                          </button>
                           {device && (
                             <p className="truncate text-xs text-ink-muted dark:text-ink-dark-muted">
                               {device}
                               {o.technician ? ` · ${o.technician}` : ""}
                             </p>
                           )}
-                          <div className="mt-2 flex items-center justify-between">
-                            <div>
-                              <span className="font-mono text-sm text-ink dark:text-ink-dark">
-                                {formatCurrency(o.total_cents)}
-                              </span>
-                              <span className="ml-1.5 font-mono text-xs text-success">
-                                (+{formatCurrency(o.total_cents - o.cost_cents)})
-                              </span>
-                            </div>
+                          <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
+                            <span className="text-sm font-semibold tabular-nums">{formatCurrency(o.total_cents)}</span>
                             <Badge tone={balance > 0 ? "warning" : "success"}>
                               {balance > 0 ? `Saldo ${formatCurrency(balance)}` : "Pagado"}
                             </Badge>
                           </div>
+                          <p className="mt-1 text-xs text-ink-muted dark:text-ink-dark-muted">
+                            Margen {formatCurrency(o.total_cents - o.cost_cents)}
+                          </p>
                         </div>
                       );
                     })}
@@ -654,11 +662,7 @@ export function OrdersBoard() {
 
                   <button
                     disabled={readOnly}
-                    onClick={() => {
-                      setEditing(null);
-                      setDefaultStatus(col.id);
-                      setFormOpen(true);
-                    }}
+                    onClick={() => newOrder(col.id)}
                     className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-line py-2.5 text-xs font-medium text-ink-muted hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-line disabled:hover:text-ink-muted dark:border-line-dark"
                   >
                     <IconPlus width={14} height={14} />
@@ -674,10 +678,7 @@ export function OrdersBoard() {
       <OrderForm
         key={editing?.id ?? "new"}
         open={formOpen}
-        onClose={() => {
-          setFormOpen(false);
-          setEditing(null);
-        }}
+        onClose={closeOrderForm}
         onSubmit={handleSubmit}
         order={editing}
         defaultStatus={defaultStatus}

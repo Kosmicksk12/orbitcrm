@@ -11,7 +11,7 @@ export function MobileNav() {
 
   return (
     <nav
-      className="no-print fixed inset-x-0 bottom-0 z-40 flex border-t border-white/10 bg-nav dark:bg-nav-dark md:hidden"
+      className="dashboard-mobile-nav no-print fixed inset-x-0 bottom-0 z-40 flex border-t border-line bg-surface dark:border-line-dark dark:bg-surface-dark md:hidden"
       style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       aria-label="Navegación principal"
     >
@@ -24,14 +24,14 @@ export function MobileNav() {
             href={item.href}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "flex flex-1 flex-col items-center gap-1 py-2 text-[11px] font-medium transition-colors",
-              active ? "text-white" : "text-white/50"
+              "flex min-w-0 flex-1 flex-col items-center gap-0.5 py-2 text-[10px] font-semibold transition-colors min-[360px]:text-[11px]",
+              active ? "text-accent dark:text-accent-400" : "text-ink-muted dark:text-ink-dark-muted"
             )}
           >
             <span
               className={cn(
-                "flex h-7 w-11 items-center justify-center rounded-full transition-all",
-                active && "bg-gradient-to-r from-accent to-accent-600 shadow-md shadow-accent/30"
+                "flex h-7 w-10 max-w-full items-center justify-center rounded-lg",
+                active && "bg-accent-50 dark:bg-accent/20"
               )}
             >
               <Icon width={20} height={20} />

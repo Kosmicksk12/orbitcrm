@@ -6,7 +6,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { Avatar } from "@/components/ui/Primitives";
 import { Logo } from "@/components/ui/Logo";
-import { IconBuilding, IconLogout, IconSettings } from "@/components/ui/Icons";
+import { IconBuilding, IconChevronDown, IconLogout, IconSettings } from "@/components/ui/Icons";
 import { QuickPartsSearch } from "@/components/inventory/QuickPartsSearch";
 import { NotificationBell } from "@/components/layout/NotificationBell";
 
@@ -21,18 +21,30 @@ export function Topbar({
 }) {
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   const router = useRouter();
   const supabase = createClient();
 
   useEffect(() => {
+    if (!open) return;
     function onClickOutside(e: MouseEvent) {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
     }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setOpen(false);
+        menuButtonRef.current?.focus();
+      }
+    }
     document.addEventListener("mousedown", onClickOutside);
-    return () => document.removeEventListener("mousedown", onClickOutside);
-  }, []);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onClickOutside);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
 
   async function handleSignOut() {
     await supabase.auth.signOut();
@@ -42,42 +54,40 @@ export function Topbar({
 
   return (
     <header
-      className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-line bg-surface/90 px-4 backdrop-blur dark:border-line-dark dark:bg-surface-dark/90 sm:px-6 no-print"
-      style={{ paddingTop: "env(safe-area-inset-top)" }}
+      className="no-print sticky top-[env(safe-area-inset-top)] z-30 flex h-16 items-center gap-2 border-b border-line bg-surface px-4 dark:border-line-dark dark:bg-surface-dark sm:px-6"
     >
-      <div className="flex items-center gap-2 md:hidden">
+      <Link href="/dashboard" className="mr-auto flex shrink-0 items-center gap-2 md:hidden">
         <Logo size={30} />
         <span className="font-display text-lg font-bold tracking-[-0.03em] text-ink dark:text-ink-dark">
           Danivo
         </span>
-      </div>
+      </Link>
 
-      <div className="hidden md:block">
-        <QuickPartsSearch />
-      </div>
+      <QuickPartsSearch />
 
-      <div className="flex items-center gap-2">
-        <div className="md:hidden">
-          <QuickPartsSearch />
-        </div>
-
+      <div className="flex shrink-0 items-center gap-1 md:ml-auto md:gap-3">
         <NotificationBell />
 
         <div className="relative" ref={menuRef}>
           <button
+            ref={menuButtonRef}
             onClick={() => setOpen((v) => !v)}
-            className="flex items-center gap-2 rounded-full focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
+            className="flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-1 hover:bg-bg dark:hover:bg-white/5 md:border md:border-line md:px-2 dark:md:border-line-dark"
             aria-haspopup="menu"
             aria-expanded={open}
             aria-label="Menú de usuario"
           >
-            <Avatar name={userName || userEmail} size={34} />
+            <Avatar name={userName || userEmail} size={30} />
+            <span className="hidden max-w-36 truncate text-sm font-medium text-ink dark:text-ink-dark lg:inline">
+              {userName || "Mi cuenta"}
+            </span>
+            <IconChevronDown width={14} height={14} className="hidden text-ink-muted dark:text-ink-dark-muted md:block" aria-hidden />
           </button>
 
           {open && (
             <div
               role="menu"
-              className="absolute right-0 top-11 w-56 animate-slide-up rounded-xl border border-line bg-surface p-1.5 shadow-popover dark:border-line-dark dark:bg-surface-dark"
+              className="absolute right-0 top-full mt-2 w-56 animate-slide-up rounded-xl border border-line bg-surface p-1.5 shadow-popover dark:border-line-dark dark:bg-surface-dark"
             >
               <div className="px-3 py-2 border-b border-line dark:border-line-dark mb-1">
                 <p className="truncate text-sm font-medium text-ink dark:text-ink-dark">

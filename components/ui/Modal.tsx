@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 
@@ -21,6 +21,7 @@ const SIZE_STYLES = {
 
 export function Modal({ open, onClose, title, description, children, size = "md" }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
 
   useEffect(() => {
     if (!open) return;
@@ -49,17 +50,16 @@ export function Modal({ open, onClose, title, description, children, size = "md"
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="modal-title"
+        aria-labelledby={titleId}
         tabIndex={-1}
         className={cn(
-          "relative z-10 w-full animate-slide-up rounded-t-2xl border border-line bg-surface p-6 shadow-popover dark:border-line-dark dark:bg-surface-dark sm:rounded-2xl",
+          "relative z-10 max-h-[min(88dvh,720px)] w-full animate-slide-up overflow-y-auto overscroll-contain rounded-t-2xl border border-line bg-surface px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-5 shadow-popover dark:border-line-dark dark:bg-surface-dark sm:rounded-2xl sm:p-6",
           SIZE_STYLES[size]
         )}
-        style={{ maxHeight: "min(88vh, 720px)", overflowY: "auto" }}
       >
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
-            <h2 id="modal-title" className="font-display text-xl font-semibold tracking-tight text-ink dark:text-ink-dark">
+            <h2 id={titleId} className="font-display text-xl font-semibold tracking-tight text-ink dark:text-ink-dark">
               {title}
             </h2>
             {description && (

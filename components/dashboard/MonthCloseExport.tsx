@@ -129,9 +129,9 @@ export function MonthCloseExport({ monthKey, monthLabel }: { monthKey: string; m
   }
 
   return (
-    <Button variant="secondary" size="sm" onClick={handleExport} loading={loading}>
+    <Button variant="secondary" onClick={handleExport} loading={loading} aria-label="Exportar cierre de mes a Excel">
       <IconDownload width={14} height={14} />
-      Cierre de mes (Excel)
+      Cierre en Excel
     </Button>
   );
 }

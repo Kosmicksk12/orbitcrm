@@ -110,9 +110,8 @@ export function QuickPartsSearch() {
   const hasAnyResults = productResults.length + orderResults.length + clientResults.length > 0;
 
   function goToOrder(o: ServiceOrder) {
-    setPendingSearch("orders", o.order_number);
     setOpen(false);
-    router.push("/orders");
+    router.push(`/orders?orden=${encodeURIComponent(o.id)}`);
   }
 
   function goToClient(c: ClientLite) {
@@ -125,13 +124,12 @@ export function QuickPartsSearch() {
     <>
       <button
         onClick={() => setOpen(true)}
-        className="no-print flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-sm text-ink-muted transition-colors hover:bg-bg dark:border-line-dark dark:bg-surface-dark dark:text-ink-dark-muted dark:hover:bg-white/5"
+        className="no-print flex h-11 min-w-11 items-center justify-center gap-2 rounded-lg text-sm text-ink-muted transition-colors hover:bg-bg dark:text-ink-dark-muted dark:hover:bg-white/5 md:w-[22rem] md:justify-start md:border md:border-line md:bg-bg md:px-3 dark:md:border-line-dark dark:md:bg-bg-dark"
         aria-label="Buscar en Danivo CRM"
       >
-        <IconSearch width={15} height={15} />
-        <span className="hidden sm:inline">Buscar repuesto, orden o cliente…</span>
-        <span className="sm:hidden">Buscar…</span>
-        <kbd className="hidden rounded border border-line px-1.5 py-0.5 font-mono text-[10px] text-ink-muted dark:border-line-dark sm:inline">
+        <IconSearch width={18} height={18} className="shrink-0" aria-hidden />
+        <span className="hidden truncate md:inline">Buscar repuesto, orden o cliente</span>
+        <kbd className="ml-auto hidden shrink-0 rounded border border-line px-1.5 py-0.5 font-mono text-[10px] dark:border-line-dark md:inline">
           Ctrl K
         </kbd>
       </button>

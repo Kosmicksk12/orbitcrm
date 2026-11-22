@@ -31,7 +31,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   const { data: shop } = await supabase
     .from("shops")
-    .select("subscription_status, trial_ends_at")
+    .select("name, subscription_status, trial_ends_at")
     .eq("id", membership.shop_id)
     .maybeSingle();
 
@@ -49,7 +49,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       subscription={subscription}
     >
       <div className="flex min-h-dvh bg-bg dark:bg-bg-dark print:bg-white">
-        <Sidebar />
+        <Sidebar shopName={shop?.name?.trim() || "Mi taller"} />
         <div className="flex min-w-0 flex-1 flex-col">
           <Topbar
             userEmail={user.email ?? ""}
@@ -57,7 +57,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
             isPlatformAdmin={!!platformAdmin}
           />
           <TrialBanner />
-          <main className="flex-1 pb-20 md:pb-0">{children}</main>
+          <main className="flex-1 pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0">{children}</main>
         </div>
         <MobileNav />
         <InstallPrompt />

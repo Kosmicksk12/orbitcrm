@@ -26,8 +26,8 @@ export function useToast() {
 
 const VARIANT_STYLES: Record<ToastVariant, string> = {
   default: "border-line dark:border-line-dark bg-surface dark:bg-surface-dark",
-  success: "border-success/30 bg-success-soft dark:bg-success/10",
-  danger: "border-danger/30 bg-danger-soft dark:bg-danger/10",
+  success: "border-success/30 bg-success-soft dark:border-emerald-300/25 dark:bg-emerald-950",
+  danger: "border-danger/30 bg-danger-soft dark:border-red-300/25 dark:bg-red-950",
 };
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
@@ -52,7 +52,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     <ToastContext.Provider value={value}>
       {children}
       <div
-        className="no-print pointer-events-none fixed inset-x-0 bottom-0 z-[100] flex flex-col items-center gap-2 p-4 sm:items-end"
+        className="toast-viewport no-print pointer-events-none fixed inset-x-0 bottom-0 z-[100] flex flex-col items-center gap-2 p-4 sm:items-end"
         style={{ paddingBottom: "calc(env(safe-area-inset-bottom) + 1rem)" }}
         role="region"
         aria-live="polite"

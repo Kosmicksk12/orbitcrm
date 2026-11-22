@@ -89,7 +89,7 @@ export function OnboardingChecklist({
   const doneCount = steps.filter((s) => s.done).length;
 
   return (
-    <div className="px-4 pt-4 sm:px-6">
+    <div>
       <Card className="p-5">
         <div className="flex items-start justify-between gap-3">
           <div>
