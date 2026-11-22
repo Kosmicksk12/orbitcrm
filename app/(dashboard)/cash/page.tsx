@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { isReportDateKey, reportDateKey, reportDayRange } from "@/lib/reportingPeriod";
 import { summarizeDailyCash } from "@/lib/dailyCash";
-import { isMissingOrderPayments, ORDER_PAYMENTS_SETUP_MESSAGE, paymentMethodLabel } from "@/lib/orderPayments";
+import { isMissingOrderPayments, ORDER_PAYMENTS_SETUP_MESSAGE } from "@/lib/orderPayments";
 import type { Expense, OrderPayment, Sale } from "@/lib/types";
 
 export const metadata = { title: "Caja diaria" };
@@ -30,8 +30,8 @@ export default async function CashPage({ searchParams }: {
       supabase.from("sales").select("id, client_name, payment_method, total_cents")
         .gte("created_at", start).lt("created_at", end).order("created_at", { ascending: false }).order("id").range(from, to)
     ),
-    readAllRows<Pick<Expense, "id" | "description" | "amount_cents">>((from, to) =>
-      supabase.from("expenses").select("id, description, amount_cents").is("deleted_at", null)
+    readAllRows<Expense>((from, to) =>
+      supabase.from("expenses").select("*").is("deleted_at", null)
         .eq("expense_date", day).order("created_at", { ascending: false }).order("id").range(from, to)
     ),
   ]);
@@ -119,8 +119,8 @@ export default async function CashPage({ searchParams }: {
                 <li key={`${movement.kind}:${movement.id}`} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                   <div className="min-w-0">
                     <p className="break-words text-sm font-medium">{movement.description}</p>
-                    <p className="text-xs text-ink-muted dark:text-ink-dark-muted">
-                      {movement.kind}{movement.kind !== "Gasto" && ` · ${paymentMethodLabel(movement.method)}`}
+                    <p className="break-words text-xs text-ink-muted dark:text-ink-dark-muted">
+                      {movement.kind} · {movement.methodLabel}{movement.spentBy && ` · ${movement.spentBy}`}
                     </p>
                   </div>
                   <Badge tone={movement.amount < 0 ? "warning" : "success"} dot={false} className="break-words tabular-nums">

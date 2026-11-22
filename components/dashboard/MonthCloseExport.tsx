@@ -12,6 +12,7 @@ import { getOrderBalance } from "@/lib/utils";
 import { reportDateKey, reportRange } from "@/lib/reportingPeriod";
 import { getSaleCost, summarizeFinances } from "@/lib/financialSummary";
 import { isMissingOrderPayments, paymentMethodLabel } from "@/lib/orderPayments";
+import { expensePaymentMethodLabel } from "@/lib/expensePayments";
 
 export function MonthCloseExport({ monthKey, monthLabel }: { monthKey: string; monthLabel: string }) {
   const supabase = createClient();
@@ -130,6 +131,8 @@ export function MonthCloseExport({ monthKey, monthLabel }: { monthKey: string; m
       const expenseRows = expenses.map((e) => ({
         Categoría: e.category,
         Descripción: e.description,
+        "Quién hizo el gasto": e.spent_by ?? "Sin registrar",
+        "Método de pago": expensePaymentMethodLabel(e.payment_method),
         Valor: toPesos(e.amount_cents),
         Fecha: e.expense_date,
       }));

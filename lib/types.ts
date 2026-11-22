@@ -125,6 +125,17 @@ export interface Sale {
   sale_items?: SaleItem[];
 }
 
+export const EXPENSE_PAYMENT_METHODS = [
+  { id: "efectivo", label: "Efectivo" },
+  { id: "nequi", label: "Nequi" },
+  { id: "daviplata", label: "Daviplata" },
+  { id: "transferencia", label: "Transferencia bancaria" },
+  { id: "tarjeta", label: "Tarjeta" },
+  { id: "otro", label: "Otro" },
+] as const;
+
+export type ExpensePaymentMethod = (typeof EXPENSE_PAYMENT_METHODS)[number]["id"];
+
 export interface Expense {
   id: string;
   owner_id: string;
@@ -133,6 +144,8 @@ export interface Expense {
   description: string;
   amount_cents: number;
   expense_date: string;
+  spent_by: string | null;
+  payment_method: ExpensePaymentMethod | null;
   deleted_at: string | null;
   created_at: string;
   updated_at: string;

@@ -3,7 +3,6 @@
 import { Button } from "@/components/ui/Button";
 import { IconDownload } from "@/components/ui/Icons";
 import { exportWorkbook } from "@/lib/export";
-import { paymentMethodLabel } from "@/lib/orderPayments";
 import type { DailyCash } from "@/lib/dailyCash";
 
 export function DailyCashExport({ day, report }: { day: string; report: DailyCash }) {
@@ -34,7 +33,8 @@ export function DailyCashExport({ day, report }: { day: string; report: DailyCas
           Fecha: day,
           Tipo: row.kind,
           Referencia: row.description,
-          Método: row.kind === "Gasto" ? "" : paymentMethodLabel(row.method),
+          Método: row.methodLabel,
+          "Quién hizo el gasto": row.kind === "Gasto" ? row.spentBy ?? "Sin registrar" : "",
           Monto: row.amount / 100,
         })),
       },

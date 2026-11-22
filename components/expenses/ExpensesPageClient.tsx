@@ -15,7 +15,8 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ExpenseForm, type ExpenseFormValues } from "./ExpenseForm";
 import { ExpensesTrashModal } from "./ExpensesTrashModal";
 import { IconDownload, IconEdit, IconPlus, IconReceipt, IconSearch, IconTrash } from "@/components/ui/Icons";
-import { EXPENSE_CATEGORIES, type Expense } from "@/lib/types";
+import { EXPENSE_CATEGORIES, EXPENSE_PAYMENT_METHODS, type Expense } from "@/lib/types";
+import { expensePaymentMethodLabel } from "@/lib/expensePayments";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { exportToExcel } from "@/lib/export";
 import { reportMonthKey } from "@/lib/reportingPeriod";
@@ -34,6 +35,7 @@ export function ExpensesPageClient() {
   const [error, setError] = useState(false);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
 
@@ -62,18 +64,19 @@ export function ExpensesPageClient() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return expenses.filter((e) => {
-      const matchesQuery = !q || e.description.toLowerCase().includes(q) || e.category.toLowerCase().includes(q);
+      const matchesQuery = [e.description, e.category, e.spent_by ?? ""].some((value) => value.toLowerCase().includes(q));
       const matchesCategory = !category || e.category === category;
+      const matchesPayment = !paymentMethod || (e.payment_method ?? "unrecorded") === paymentMethod;
       const matchesFrom = !dateFrom || e.expense_date >= dateFrom;
       const matchesTo = !dateTo || e.expense_date <= dateTo;
-      return matchesQuery && matchesCategory && matchesFrom && matchesTo;
+      return matchesQuery && matchesCategory && matchesPayment && matchesFrom && matchesTo;
     });
-  }, [expenses, query, category, dateFrom, dateTo]);
+  }, [expenses, query, category, paymentMethod, dateFrom, dateTo]);
 
   const categories = useMemo(() => Array.from(new Set([
     ...EXPENSE_CATEGORIES, ...expenses.map((expense) => expense.category),
   ])), [expenses]);
-  const hasFilters = Boolean(query || category || dateFrom || dateTo);
+  const hasFilters = Boolean(query || category || paymentMethod || dateFrom || dateTo);
   const monthKey = reportMonthKey();
   const totalThisMonth = expenses
     .filter((e) => e.expense_date.slice(0, 7) === monthKey)
@@ -97,6 +100,8 @@ export function ExpensesPageClient() {
       description: values.description.trim(),
       amount_cents: Math.round((parseFloat(values.amount || "0") || 0) * 100),
       expense_date: values.expense_date,
+      spent_by: values.spent_by.trim() || null,
+      payment_method: values.payment_method || null,
     };
 
     if (editing) {
@@ -142,6 +147,8 @@ export function ExpensesPageClient() {
       Fecha: formatDate(e.expense_date),
       Categoría: e.category,
       Descripción: e.description,
+      "Quién hizo el gasto": e.spent_by ?? "Sin registrar",
+      "Método de pago": expensePaymentMethodLabel(e.payment_method),
       Monto: e.amount_cents / 100,
     }));
     if (rows.length === 0) {
@@ -216,13 +223,13 @@ export function ExpensesPageClient() {
         </Card>
 
         <Card className="space-y-2.5 p-3 sm:p-4">
-          <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_13rem_19rem] xl:items-end">
-            <div className="relative min-w-0">
+          <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_11rem_12rem_17rem] xl:items-end">
+            <div className="relative min-w-0 sm:col-span-2 xl:col-span-1">
               <IconSearch width={16} height={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted" aria-hidden />
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Descripción o categoría"
+                placeholder="Descripción, categoría o persona"
                 className="h-11 pl-9 text-base sm:text-sm"
                 aria-label="Buscar gastos"
               />
@@ -235,6 +242,16 @@ export function ExpensesPageClient() {
             >
               <option value="">Todas las categorías</option>
               {categories.map((name) => <option key={name} value={name}>{name}</option>)}
+            </Select>
+            <Select
+              value={paymentMethod}
+              onChange={(e) => setPaymentMethod(e.target.value)}
+              className="h-11 text-base sm:text-sm"
+              aria-label="Filtrar por método de pago"
+            >
+              <option value="">Todos los métodos</option>
+              {EXPENSE_PAYMENT_METHODS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+              <option value="unrecorded">Método sin registrar</option>
             </Select>
             <div className="grid grid-cols-2 gap-2 sm:col-span-2 xl:col-span-1">
               <label className="min-w-0 space-y-1 text-xs font-medium text-ink-muted dark:text-ink-dark-muted">
@@ -260,6 +277,7 @@ export function ExpensesPageClient() {
                 onClick={() => {
                   setQuery("");
                   setCategory("");
+                  setPaymentMethod("");
                   setDateFrom("");
                   setDateTo("");
                 }}
@@ -280,7 +298,7 @@ export function ExpensesPageClient() {
             <EmptyState
               icon={<IconReceipt width={22} height={22} />}
               title={hasFilters ? "No encontramos gastos" : "Aún no tienes gastos registrados"}
-              description={hasFilters ? "Cambia la búsqueda, la categoría o las fechas." : "Registra tu primera compra o gasto del negocio."}
+              description={hasFilters ? "Prueba otros filtros de búsqueda." : "Registra tu primera compra o gasto del negocio."}
               action={!hasFilters && (
                 <Button size="sm" disabled={readOnly} onClick={() => openExpense()}>
                   <IconPlus width={16} height={16} aria-hidden />
@@ -301,7 +319,17 @@ export function ExpensesPageClient() {
                       </Badge>
                       <time dateTime={expense.expense_date} className="text-xs text-ink-muted dark:text-ink-dark-muted">{formatDate(expense.expense_date)}</time>
                     </div>
-                    <p className="mb-3 mt-2.5 break-words text-sm font-semibold leading-relaxed">{expense.description}</p>
+                    <p className="mt-2.5 break-words text-sm font-semibold leading-relaxed">{expense.description}</p>
+                    <dl className="mb-3 mt-2 grid grid-cols-2 gap-2 text-xs">
+                      <div className="min-w-0">
+                        <dt className="text-ink-muted dark:text-ink-dark-muted">Quién hizo el gasto</dt>
+                        <dd className="break-words font-medium">{expense.spent_by ?? "Sin registrar"}</dd>
+                      </div>
+                      <div className="min-w-0">
+                        <dt className="text-ink-muted dark:text-ink-dark-muted">Método de pago</dt>
+                        <dd className="break-words font-medium">{expensePaymentMethodLabel(expense.payment_method)}</dd>
+                      </div>
+                    </dl>
                     <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2 dark:border-line-dark">
                       <p className="min-w-0 break-words text-base font-semibold tabular-nums">{formatCurrency(expense.amount_cents)}</p>
                       {renderExpenseActions(expense)}
@@ -312,12 +340,14 @@ export function ExpensesPageClient() {
             </ul>
 
             <Card className="hidden overflow-x-auto lg:block">
-              <table aria-label="Gastos registrados" className="w-full min-w-[560px] text-sm">
+              <table aria-label="Gastos registrados" className="w-full min-w-[690px] text-sm">
                 <thead className="bg-bg/60 dark:bg-white/[0.03]">
                   <tr className="border-b border-line text-left text-xs text-ink-muted dark:border-line-dark dark:text-ink-dark-muted">
                     <th scope="col" className="px-4 py-3 font-semibold">Fecha</th>
                     <th scope="col" className="px-3 py-3 font-semibold">Categoría</th>
                     <th scope="col" className="px-3 py-3 font-semibold">Descripción</th>
+                    <th scope="col" className="px-3 py-3 font-semibold">Quién hizo el gasto</th>
+                    <th scope="col" className="px-3 py-3 font-semibold">Método de pago</th>
                     <th scope="col" className="px-3 py-3 text-right font-semibold">Monto</th>
                     <th scope="col" className="px-3 py-3 text-right font-semibold">Acciones</th>
                   </tr>
@@ -329,7 +359,9 @@ export function ExpensesPageClient() {
                         <time dateTime={expense.expense_date}>{formatDate(expense.expense_date)}</time>
                       </td>
                       <td className="px-3 py-3"><Badge tone="neutral">{expense.category}</Badge></td>
-                      <th scope="row" className="px-3 py-3 text-left font-medium">{expense.description}</th>
+                      <th scope="row" className="px-3 py-3 text-left font-medium [overflow-wrap:anywhere]">{expense.description}</th>
+                      <td className="px-3 py-3 [overflow-wrap:anywhere]">{expense.spent_by ?? "Sin registrar"}</td>
+                      <td className="px-3 py-3">{expensePaymentMethodLabel(expense.payment_method)}</td>
                       <td className="whitespace-nowrap px-3 py-3 text-right font-medium tabular-nums">{formatCurrency(expense.amount_cents)}</td>
                       <td className="px-3 py-3">{renderExpenseActions(expense)}</td>
                     </tr>

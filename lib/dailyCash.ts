@@ -1,10 +1,13 @@
-import { PAYMENT_METHODS, type Expense, type OrderPayment, type PaymentMethod, type Sale } from "@/lib/types";
+import { expensePaymentMethodLabel } from "@/lib/expensePayments";
+import { paymentMethodLabel } from "@/lib/orderPayments";
+import { PAYMENT_METHODS, type Expense, type OrderPayment, type Sale } from "@/lib/types";
 
 export type CashMovement = {
   id: string;
   kind: "Abono de reparación" | "Reversión de abono" | "Venta de accesorios" | "Gasto";
   description: string;
-  method: PaymentMethod | null;
+  methodLabel: string;
+  spentBy?: string | null;
   amount: number;
 };
 
@@ -13,22 +16,27 @@ export type DailyCash = ReturnType<typeof summarizeDailyCash>;
 export function summarizeDailyCash(
   payments: Pick<OrderPayment, "id" | "order_number" | "amount_cents" | "payment_method" | "reverses_id">[],
   sales: Pick<Sale, "id" | "client_name" | "total_cents" | "payment_method">[],
-  expenses: Pick<Expense, "id" | "description" | "amount_cents">[]
+  expenses: Pick<Expense, "id" | "description" | "amount_cents" | "spent_by" | "payment_method">[]
 ) {
   const movements: CashMovement[] = [
     ...payments.map((payment): CashMovement => ({
       id: payment.id,
       kind: payment.reverses_id ? "Reversión de abono" : "Abono de reparación",
       description: payment.order_number,
-      method: payment.payment_method,
+      methodLabel: paymentMethodLabel(payment.payment_method),
       amount: payment.amount_cents,
     })),
     ...sales.map((sale): CashMovement => ({
       id: sale.id, kind: "Venta de accesorios", description: sale.client_name || "Ventas de accesorios",
-      method: sale.payment_method, amount: sale.total_cents,
+      methodLabel: paymentMethodLabel(sale.payment_method), amount: sale.total_cents,
     })),
     ...expenses.map((expense): CashMovement => ({
-      id: expense.id, kind: "Gasto", description: expense.description, method: null, amount: -expense.amount_cents,
+      id: expense.id,
+      kind: "Gasto",
+      description: expense.description,
+      methodLabel: expensePaymentMethodLabel(expense.payment_method),
+      spentBy: expense.spent_by ?? null,
+      amount: -expense.amount_cents,
     })),
   ];
 

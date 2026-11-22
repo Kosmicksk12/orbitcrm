@@ -403,6 +403,10 @@ create table if not exists public.expenses (
   description text not null,
   amount_cents bigint not null default 0,
   expense_date date not null default current_date,
+  spent_by text constraint expenses_spent_by_check
+    check (char_length(spent_by) <= 120 and spent_by ~ '[^[:space:]]'),
+  payment_method text constraint expenses_payment_method_check
+    check (payment_method in ('efectivo', 'nequi', 'daviplata', 'transferencia', 'tarjeta', 'otro')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
