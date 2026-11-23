@@ -13,8 +13,9 @@ import { Card, Badge } from "@/components/ui/Primitives";
 import { EmptyState, ErrorState, SkeletonRow } from "@/components/ui/States";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { IconBox, IconCart, IconEdit, IconPlus, IconSearch, IconTrash } from "@/components/ui/Icons";
-import { PAYMENT_METHODS, type InventoryProduct, type PaymentMethod, type Sale } from "@/lib/types";
+import { PAYMENT_METHODS, type InventoryProduct, type PaymentMethod, type Sale, type SaleItem } from "@/lib/types";
 import { cn, formatCurrency, formatDateTime } from "@/lib/utils";
+import { getSaleCost } from "@/lib/financialSummary";
 import { reportMonthKey, reportRange, shiftReportMonth } from "@/lib/reportingPeriod";
 import { EditSaleModal, type EditSalePayload } from "./EditSaleModal";
 
@@ -29,6 +30,10 @@ interface CartLine {
 }
 
 const EMPTY_SALES: Sale[] = [];
+
+function isRecharge(item: SaleItem) {
+  return /^recargas?(?![\p{L}\p{N}])/iu.test(item.product_name.trimStart());
+}
 
 function monthLabel(value: string) {
   const [y, m] = value.split("-").map(Number);
@@ -60,6 +65,7 @@ export function SalesPageClient() {
   const [month, setMonth] = useState(() => reportMonthKey());
   const isCurrentMonth = month === reportMonthKey();
   const [methodFilter, setMethodFilter] = useState<PaymentMethod | "todos" | "sin">("todos");
+  const [onlyRecharges, setOnlyRecharges] = useState(false);
   const [refreshCount, setRefreshCount] = useState(0);
   const [history, setHistory] = useState<{ month: string; refreshCount: number; sales: Sale[]; error: boolean } | null>(null);
   const loading = history?.month !== month || history.refreshCount !== refreshCount;
@@ -95,7 +101,24 @@ export function SalesPageClient() {
     if (methodFilter === "sin") return sales.filter((s) => !s.payment_method);
     return sales.filter((s) => s.payment_method === methodFilter);
   }, [sales, methodFilter]);
-  const filteredTotal = filteredSales.reduce((sum, s) => sum + s.total_cents, 0);
+  const visibleSales = useMemo(() => filteredSales.flatMap((sale) => {
+    const allItems = sale.sale_items ?? [];
+    const items = onlyRecharges ? allItems.filter(isRecharge) : allItems;
+    if (onlyRecharges && items.length === 0) return [];
+
+    const itemRevenue = items.reduce((sum, item) => sum + item.unit_price_cents * item.quantity, 0);
+    return [{ sale, items, revenue: onlyRecharges ? itemRevenue : sale.total_cents, itemRevenue, cost: getSaleCost(items) }];
+  }), [filteredSales, onlyRecharges]);
+
+  const visibleRevenue = visibleSales.reduce((sum, row) => sum + row.revenue, 0);
+  const rechargeTotals = onlyRecharges ? visibleSales.reduce((totals, { items, cost }) => {
+    totals.cost += cost;
+    for (const item of items) {
+      totals.units += item.quantity;
+      if (!item.unit_cost_cents) totals.zeroCostUnits += item.quantity;
+    }
+    return totals;
+  }, { units: 0, cost: 0, zeroCostUnits: 0 }) : null;
   const topProducts = useMemo(() => {
     const catalog = new Map(products.map((product) => [product.id, product]));
     const byProduct = new Map<string, { key: string; name: string; detail: string; units: number }>();
@@ -566,16 +589,62 @@ export function SalesPageClient() {
               </button>
             ))}
           </div>
-          {!loading && !error && (
+          <div className="mt-2.5">
+            <button
+              type="button"
+              aria-pressed={onlyRecharges}
+              onClick={() => setOnlyRecharges((active) => !active)}
+              className={cn(
+                "min-h-9 rounded-lg border px-3 text-xs font-semibold transition-colors",
+                onlyRecharges
+                  ? "border-accent bg-accent-50 text-accent-700 dark:bg-accent/15 dark:text-accent-400"
+                  : "border-line text-ink hover:bg-bg dark:border-line-dark dark:text-ink-dark dark:hover:bg-white/5"
+              )}
+            >
+              Solo recargas
+            </button>
+          </div>
+          {!loading && !error && (rechargeTotals ? (
+            <section aria-labelledby="recharge-totals" className="mt-3 min-w-0 rounded-xl border border-line bg-bg/60 p-3 dark:border-line-dark dark:bg-white/[0.03]">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <h3 id="recharge-totals" className="text-sm font-semibold">Resumen de recargas</h3>
+                <p className="text-xs text-ink-muted dark:text-ink-dark-muted">
+                  {rechargeTotals.units} {rechargeTotals.units === 1 ? "recarga" : "recargas"} · {monthLabel(month)}
+                </p>
+              </div>
+              <dl className="mt-2.5 grid grid-cols-2 gap-x-2 gap-y-2.5 sm:grid-cols-3">
+                {[
+                  { label: "Cobrado", amount: visibleRevenue },
+                  { label: "Costo registrado", amount: rechargeTotals.cost },
+                  { label: "Ganancia de recargas", amount: visibleRevenue - rechargeTotals.cost },
+                ].map(({ label, amount }) => (
+                  <div key={label} className="min-w-0 last:col-span-2 sm:last:col-span-1">
+                    <dt className="text-xs text-ink-muted dark:text-ink-dark-muted">{label}</dt>
+                    <dd className={cn("mt-0.5 [overflow-wrap:anywhere] text-sm font-semibold tabular-nums", amount < 0 && "text-danger dark:text-red-300")}>
+                      {formatCurrency(amount)}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              {rechargeTotals.zeroCostUnits > 0 && (
+                <p className="mt-2.5 text-xs text-ink-muted dark:text-ink-dark-muted">
+                  {rechargeTotals.zeroCostUnits === 1
+                    ? "Una recarga tiene costo de $0."
+                    : `${rechargeTotals.zeroCostUnits} recargas tienen costo de $0.`}{" "}
+                  Si anotaste el valor total cobrado, registra también lo que pagaste al operador para calcular la ganancia.
+                </p>
+              )}
+            </section>
+          ) : (
             <p className="mt-2 text-xs text-ink-muted dark:text-ink-dark-muted">
               {methodFilter === "todos" ? "Entró en " : "Entró por este método en "}
-              {monthLabel(month)}: {filteredSales.length}{" "}
-              {filteredSales.length === 1 ? "venta" : "ventas"} · Total{" "}
+              {monthLabel(month)}: {visibleSales.length}{" "}
+              {visibleSales.length === 1 ? "venta" : "ventas"} · Total{" "}
               <span className="font-mono font-semibold text-ink dark:text-ink-dark">
-                {formatCurrency(filteredTotal)}
+                {formatCurrency(visibleRevenue)}
               </span>
             </p>
-          )}
+          ))}
 
           {loading ? (
             <div className="mt-3">
@@ -585,18 +654,22 @@ export function SalesPageClient() {
             </div>
           ) : error ? (
             <ErrorState message="No pudimos cargar tus ventas." onRetry={refreshSales} />
-          ) : filteredSales.length === 0 ? (
+          ) : visibleSales.length === 0 ? (
             <EmptyState
               icon={<IconCart width={22} height={22} />}
               title={
-                methodFilter !== "todos"
+                onlyRecharges
+                  ? "Sin recargas para estos filtros"
+                  : methodFilter !== "todos"
                   ? "Sin ventas con ese método de pago"
                   : isCurrentMonth
                     ? "Sin ventas este mes todavía"
                     : "Sin ventas en ese mes"
               }
               description={
-                methodFilter !== "todos"
+                onlyRecharges && methodFilter === "todos"
+                  ? "Las ventas con nombres como «Recarga Claro» aparecen en este filtro."
+                  : methodFilter !== "todos"
                   ? "Prueba con otro método o cambia de mes."
                   : isCurrentMonth
                     ? "Registra una venta desde el carrito de la izquierda."
@@ -605,13 +678,9 @@ export function SalesPageClient() {
             />
           ) : (
             <ul className="mt-3 divide-y divide-line dark:divide-line-dark">
-              {filteredSales.map((s) => {
-                const items = s.sale_items ?? [];
+              {visibleSales.map(({ sale: s, items, revenue, itemRevenue, cost }) => {
                 const summary = items.map((i) => `${i.quantity}× ${i.product_name}`).join(", ");
-                const profit = items.reduce(
-                  (sum, i) => sum + (i.unit_price_cents - i.unit_cost_cents) * i.quantity,
-                  0
-                );
+                const showsPartialSale = onlyRecharges && items.length < (s.sale_items?.length ?? 0);
                 return (
                   <li key={s.id} className="flex items-start justify-between gap-3 py-3">
                     <div className="min-w-0">
@@ -622,7 +691,7 @@ export function SalesPageClient() {
                         {summary || "—"}
                       </p>
                       <p className="text-xs text-ink-muted dark:text-ink-dark-muted">
-                        {formatDateTime(s.created_at)} · Ganancia {formatCurrency(profit)}
+                        {formatDateTime(s.created_at)} · {onlyRecharges ? "Ganancia en recargas" : "Ganancia"} {formatCurrency(itemRevenue - cost)}
                         {s.payment_method
                           ? ` · ${PAYMENT_METHODS.find((m) => m.id === s.payment_method)?.label ?? s.payment_method}`
                           : ""}
@@ -630,12 +699,13 @@ export function SalesPageClient() {
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       <span className="font-mono text-sm font-semibold text-ink dark:text-ink-dark">
-                        {formatCurrency(s.total_cents)}
+                        {formatCurrency(revenue)}
                       </span>
                       <button
                         onClick={() => setEditingSale(s)}
                         disabled={readOnly}
-                        aria-label="Editar venta"
+                        aria-label={showsPartialSale ? "Editar venta completa" : "Editar venta"}
+                        title={showsPartialSale ? "Editar venta completa" : undefined}
                         className="rounded-lg p-1.5 text-ink-muted hover:bg-black/5 disabled:hidden dark:hover:bg-white/10"
                       >
                         <IconEdit width={14} height={14} />
@@ -643,7 +713,8 @@ export function SalesPageClient() {
                       <button
                         onClick={() => setDeleting(s)}
                         disabled={!isAdmin || readOnly}
-                        aria-label="Eliminar venta"
+                        aria-label={showsPartialSale ? "Eliminar venta completa" : "Eliminar venta"}
+                        title={showsPartialSale ? "Eliminar venta completa" : undefined}
                         className="rounded-lg p-1.5 text-ink-muted hover:bg-danger-soft hover:text-danger disabled:hidden dark:hover:bg-danger/10"
                       >
                         <IconTrash width={14} height={14} />
@@ -670,7 +741,7 @@ export function SalesPageClient() {
         onClose={() => setDeleting(null)}
         onConfirm={handleDeleteSale}
         title="Eliminar venta"
-        description="Se eliminará esta venta y se repondrá el stock de los productos de inventario que tenía. Esta acción no se puede deshacer."
+        description="Se eliminará la venta completa, incluidos todos sus ítems, y se repondrá el stock de los productos de inventario. Esta acción no se puede deshacer."
         confirmLabel="Eliminar"
       />
     </div>
