@@ -378,6 +378,27 @@ export function SalesPageClient() {
             </div>
           )}
 
+          {!loading && !error && topProducts.length > 0 && (
+            <section aria-labelledby="top-products-title" className="mt-3 rounded-xl border border-line bg-bg/60 p-3 dark:border-line-dark dark:bg-white/[0.03]">
+              <h3 id="top-products-title" className="text-sm font-semibold text-ink dark:text-ink-dark">
+                Más vendidos por unidades
+              </h3>
+              <ol className="mt-2 divide-y divide-line dark:divide-line-dark">
+                {topProducts.map((product) => (
+                  <li key={product.key} className="flex items-center justify-between gap-3 py-1.5 text-sm">
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">{product.name}</p>
+                      {product.detail && <p className="break-words text-xs text-ink-muted dark:text-ink-dark-muted">{product.detail}</p>}
+                    </div>
+                    <span className="shrink-0 text-xs font-semibold tabular-nums text-accent dark:text-accent-400">
+                      {product.units} {product.units === 1 ? "unidad" : "unidades"}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+
           <div className="mt-4 space-y-2">
             {cart.length === 0 ? (
               <p className="py-8 text-center text-sm text-ink-muted dark:text-ink-dark-muted">
@@ -554,27 +575,6 @@ export function SalesPageClient() {
                 {formatCurrency(filteredTotal)}
               </span>
             </p>
-          )}
-
-          {!loading && !error && topProducts.length > 0 && (
-            <section aria-labelledby="top-products-title" className="mt-3 rounded-xl border border-line bg-bg/60 p-3 dark:border-line-dark dark:bg-white/[0.03]">
-              <h3 id="top-products-title" className="text-sm font-semibold text-ink dark:text-ink-dark">
-                Más vendidos por unidades
-              </h3>
-              <ol className="mt-2 divide-y divide-line dark:divide-line-dark">
-                {topProducts.map((product) => (
-                  <li key={product.key} className="flex items-center justify-between gap-3 py-1.5 text-sm">
-                    <div className="min-w-0">
-                      <p className="break-words font-medium">{product.name}</p>
-                      {product.detail && <p className="break-words text-xs text-ink-muted dark:text-ink-dark-muted">{product.detail}</p>}
-                    </div>
-                    <span className="shrink-0 text-xs font-semibold tabular-nums text-accent dark:text-accent-400">
-                      {product.units} {product.units === 1 ? "unidad" : "unidades"}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            </section>
           )}
 
           {loading ? (
