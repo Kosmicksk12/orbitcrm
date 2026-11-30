@@ -218,6 +218,7 @@ create table if not exists public.inventory_products (
   brand text,
   category text not null default 'General',
   detail text,
+  colors text,
   sale_price_cents bigint not null default 0,
   stock_qty integer not null default 0,
   low_stock_threshold integer not null default 5,

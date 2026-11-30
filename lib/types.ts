@@ -95,6 +95,7 @@ export interface InventoryProduct {
   brand: string | null;
   category: string;
   detail: string | null;
+  colors: string | null;
   sale_price_cents: number;
   cost_price_cents: number;
   stock_qty: number;

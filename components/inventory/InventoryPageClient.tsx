@@ -100,6 +100,7 @@ export function InventoryPageClient() {
       brand: values.brand.trim() || null,
       category: values.category.trim() || "General",
       detail: values.detail.trim() || null,
+      colors: values.colors.trim() || null,
       sale_price_cents: Math.round((parseFloat(values.sale_price || "0") || 0) * 100),
       cost_price_cents: Math.round((parseFloat(values.cost_price || "0") || 0) * 100),
       stock_qty: parseInt(values.stock_qty || "0", 10) || 0,
@@ -391,6 +392,7 @@ export function InventoryPageClient() {
                       {renderProductActions(product)}
                     </div>
                     {product.detail && <p className="break-words text-sm text-ink-muted dark:text-ink-dark-muted">{product.detail}</p>}
+                    {product.colors && <p className="break-words text-xs text-ink-muted dark:text-ink-dark-muted">Colores: {product.colors}</p>}
                     <dl className="grid grid-cols-2 gap-2 rounded-lg bg-bg p-2.5 dark:bg-bg-dark">
                       <div className="min-w-0">
                         <dt className="text-xs text-ink-muted dark:text-ink-dark-muted">Precio de venta</dt>
@@ -438,7 +440,9 @@ export function InventoryPageClient() {
                         {product.brand && <span className="block text-xs font-normal text-ink-muted dark:text-ink-dark-muted">{product.brand}</span>}
                       </th>
                       <td className="px-3 py-3 text-ink-muted dark:text-ink-dark-muted">{product.category}</td>
-                      <td className="px-3 py-3 text-ink-muted dark:text-ink-dark-muted">{product.detail || "—"}</td>
+                      <td className="px-3 py-3 text-ink-muted dark:text-ink-dark-muted">{product.detail || "—"}
+                        {product.colors && <span className="block text-xs">Colores: {product.colors}</span>}
+                      </td>
                       <td className="whitespace-nowrap px-3 py-3 text-right tabular-nums text-ink-muted dark:text-ink-dark-muted">
                         {product.cost_price_cents > 0 ? formatCurrency(product.cost_price_cents) : "—"}
                       </td>

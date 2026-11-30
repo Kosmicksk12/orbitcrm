@@ -11,6 +11,7 @@ export interface ProductFormValues {
   brand: string;
   category: string;
   detail: string;
+  colors: string;
   sale_price: string;
   cost_price: string;
   stock_qty: string;
@@ -22,6 +23,7 @@ const EMPTY: ProductFormValues = {
   brand: "",
   category: "",
   detail: "",
+  colors: "",
   sale_price: "",
   cost_price: "",
   stock_qty: "0",
@@ -48,6 +50,7 @@ export function ProductForm({
           brand: product.brand ?? "",
           category: product.category,
           detail: product.detail ?? "",
+          colors: product.colors ?? "",
           sale_price: (product.sale_price_cents / 100).toString(),
           cost_price: (product.cost_price_cents / 100).toString(),
           stock_qty: product.stock_qty.toString(),
@@ -127,6 +130,15 @@ export function ProductForm({
             value={values.detail}
             onChange={(e) => update("detail", e.target.value)}
             placeholder="Balaca · Bluetooth · Blanco"
+          />
+        </FieldWrapper>
+
+        <FieldWrapper label="Colores" htmlFor="colors" hint="Colores disponibles de este modelo, separados por coma">
+          <Input
+            id="colors"
+            value={values.colors}
+            onChange={(e) => update("colors", e.target.value)}
+            placeholder="Negro, Azul, Rosado, Morado"
           />
         </FieldWrapper>
 
