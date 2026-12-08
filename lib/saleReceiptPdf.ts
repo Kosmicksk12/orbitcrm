@@ -8,7 +8,7 @@ const LINE = "#DCE1EC";
 
 /** Recibo para el cliente, con el mismo estilo del comprobante de garantía.
  * Nunca incluye costos ni ganancia. */
-export async function downloadSaleReceiptPdf(sale: Sale, shopName: string) {
+export async function downloadSaleReceiptPdf(sale: Sale, shopName: string, clientId = "") {
   const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({ format: "a4", compress: true, putOnlyUsedFonts: true });
   const printable = (value: string) => value.replace(/\s+/g, " ").replace(/[^\x20-\xFF]/g, "").trim();
@@ -40,6 +40,7 @@ export async function downloadSaleReceiptPdf(sale: Sale, shopName: string) {
   field("Fecha de compra", printable(formatDate(sale.created_at)), 26, 74);
   field("Cliente", printable(sale.client_name ?? "") || "Sin nombre", 108, 74);
   field("Método de pago", method ?? "Sin registrar", 26, 90);
+  if (printable(clientId)) field("Cédula", printable(clientId), 108, 90);
 
   // Productos
   let y = 108;

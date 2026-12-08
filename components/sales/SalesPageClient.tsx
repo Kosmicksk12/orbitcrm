@@ -18,6 +18,7 @@ import { cn, formatCurrency, formatDateTime } from "@/lib/utils";
 import { getSaleCost } from "@/lib/financialSummary";
 import { reportMonthKey, reportRange, shiftReportMonth } from "@/lib/reportingPeriod";
 import { EditSaleModal, type EditSalePayload } from "./EditSaleModal";
+import { ReceiptModal } from "./ReceiptModal";
 
 interface CartLine {
   key: string;
@@ -55,6 +56,7 @@ export function SalesPageClient() {
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState<Sale | null>(null);
   const [editingSale, setEditingSale] = useState<Sale | null>(null);
+  const [receiptSale, setReceiptSale] = useState<Sale | null>(null);
 
   const [customOpen, setCustomOpen] = useState(false);
   const [customName, setCustomName] = useState("");
@@ -253,10 +255,11 @@ export function SalesPageClient() {
     refreshSales();
   }
 
-  async function handleReceipt(sale: Sale) {
+  async function handleReceipt(sale: Sale, clientId: string) {
     try {
       const { downloadSaleReceiptPdf } = await import("@/lib/saleReceiptPdf");
-      await downloadSaleReceiptPdf(sale, shopName);
+      await downloadSaleReceiptPdf(sale, shopName, clientId);
+      setReceiptSale(null);
     } catch {
       toast({ title: "No se pudo descargar el recibo", description: "Intenta de nuevo.", variant: "danger" });
     }
@@ -712,7 +715,7 @@ export function SalesPageClient() {
                       </span>
                       <button
                         type="button"
-                        onClick={() => handleReceipt(s)}
+                        onClick={() => setReceiptSale(s)}
                         className="flex items-center gap-1 rounded-lg border border-line px-2 py-1 text-xs font-medium text-ink-muted hover:bg-black/5 dark:border-line-dark dark:hover:bg-white/10"
                       >
                         <IconDownload width={13} height={13} aria-hidden />
@@ -744,6 +747,13 @@ export function SalesPageClient() {
           )}
         </Card>
       </div>
+
+      <ReceiptModal
+        key={`receipt-${receiptSale?.id ?? "none"}`}
+        sale={receiptSale}
+        onClose={() => setReceiptSale(null)}
+        onDownload={handleReceipt}
+      />
 
       <EditSaleModal
         key={editingSale?.id ?? "none"}
