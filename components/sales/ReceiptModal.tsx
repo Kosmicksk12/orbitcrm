@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Input, FieldWrapper } from "@/components/ui/Field";
 import type { Sale } from "@/lib/types";
 
-/** Pide la cédula justo antes de descargar el recibo. No se guarda en la base de datos. */
+/** Pide la cédula justo antes de descargar el recibo; queda guardada con la venta. */
 export function ReceiptModal({
   sale,
   onClose,
@@ -16,7 +16,7 @@ export function ReceiptModal({
   onClose: () => void;
   onDownload: (sale: Sale, clientId: string) => Promise<void>;
 }) {
-  const [clientId, setClientId] = useState("");
+  const [clientId, setClientId] = useState(sale?.client_document ?? "");
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(e: FormEvent) {
@@ -33,7 +33,7 @@ export function ReceiptModal({
   return (
     <Modal open={!!sale} onClose={onClose} title="Descargar recibo" description="Comprobante en PDF para el cliente.">
       <form onSubmit={handleSubmit} className="space-y-4">
-        <FieldWrapper label="Cédula del cliente" htmlFor="receipt-client-id" hint="Opcional. Solo sale en el PDF, no se guarda.">
+        <FieldWrapper label="Cédula del cliente" htmlFor="receipt-client-id" hint="Opcional. Queda guardada con esta venta.">
           <Input
             id="receipt-client-id"
             value={clientId}

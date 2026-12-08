@@ -120,6 +120,7 @@ export interface Sale {
   owner_id: string;
   shop_id: string;
   client_name: string | null;
+  client_document?: string | null;
   total_cents: number;
   payment_method: PaymentMethod | null;
   created_at: string;

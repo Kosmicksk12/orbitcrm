@@ -262,7 +262,20 @@ export function SalesPageClient() {
       setReceiptSale(null);
     } catch {
       toast({ title: "No se pudo descargar el recibo", description: "Intenta de nuevo.", variant: "danger" });
+      return;
     }
+
+    // El recibo ya se descargó: si guardar la cédula falla, solo se avisa.
+    if (readOnly || clientId === (sale.client_document ?? "")) return;
+    const { error: err } = await supabase.rpc("set_sale_client_document", {
+      p_sale_id: sale.id,
+      p_document: clientId,
+    });
+    if (err) {
+      toast({ title: "No se pudo guardar la cédula", description: err.message, variant: "danger" });
+      return;
+    }
+    refreshSales();
   }
 
   async function handleDeleteSale() {
