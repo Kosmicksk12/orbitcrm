@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/Field";
 import { Card, Badge } from "@/components/ui/Primitives";
 import { EmptyState, ErrorState, SkeletonRow } from "@/components/ui/States";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { IconBox, IconCart, IconEdit, IconPlus, IconSearch, IconTrash } from "@/components/ui/Icons";
+import { IconBox, IconCart, IconDownload, IconEdit, IconPlus, IconSearch, IconTrash } from "@/components/ui/Icons";
 import { PAYMENT_METHODS, type InventoryProduct, type PaymentMethod, type Sale, type SaleItem } from "@/lib/types";
 import { cn, formatCurrency, formatDateTime } from "@/lib/utils";
 import { getSaleCost } from "@/lib/financialSummary";
@@ -44,7 +44,7 @@ function monthLabel(value: string) {
 export function SalesPageClient() {
   const supabase = createClient();
   const { toast } = useToast();
-  const { isAdmin } = useShop();
+  const { isAdmin, shopName } = useShop();
   const { readOnly } = useWriteGuard();
 
   const [products, setProducts] = useState<InventoryProduct[]>([]);
@@ -251,6 +251,15 @@ export function SalesPageClient() {
     setClientName("");
     setPaymentMethod("");
     refreshSales();
+  }
+
+  async function handleReceipt(sale: Sale) {
+    try {
+      const { downloadSaleReceiptPdf } = await import("@/lib/saleReceiptPdf");
+      await downloadSaleReceiptPdf(sale, shopName);
+    } catch {
+      toast({ title: "No se pudo descargar el recibo", description: "Intenta de nuevo.", variant: "danger" });
+    }
   }
 
   async function handleDeleteSale() {
@@ -701,6 +710,14 @@ export function SalesPageClient() {
                       <span className="font-mono text-sm font-semibold text-ink dark:text-ink-dark">
                         {formatCurrency(revenue)}
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => handleReceipt(s)}
+                        className="flex items-center gap-1 rounded-lg border border-line px-2 py-1 text-xs font-medium text-ink-muted hover:bg-black/5 dark:border-line-dark dark:hover:bg-white/10"
+                      >
+                        <IconDownload width={13} height={13} aria-hidden />
+                        Recibo
+                      </button>
                       <button
                         onClick={() => setEditingSale(s)}
                         disabled={readOnly}
