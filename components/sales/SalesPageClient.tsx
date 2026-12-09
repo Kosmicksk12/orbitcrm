@@ -310,6 +310,19 @@ export function SalesPageClient() {
       toast({ title: "No se pudo guardar", description: err.message, variant: "danger" });
       return;
     }
+    if (payload.newItems.length > 0) {
+      const { error: addErr } = await supabase.rpc("add_sale_items", {
+        p_sale_id: editingSale.id,
+        p_items: payload.newItems,
+      });
+      if (addErr) {
+        // Los cambios anteriores ya quedaron guardados; solo falló agregar el producto.
+        toast({ title: "No se pudo agregar el producto", description: addErr.message, variant: "danger" });
+        setEditingSale(null);
+        refreshSales();
+        return;
+      }
+    }
     toast({ title: "Venta actualizada", variant: "success" });
     setEditingSale(null);
     refreshSales();
@@ -782,6 +795,7 @@ export function SalesPageClient() {
         onClose={() => setEditingSale(null)}
         onSubmit={handleUpdateSale}
         sale={editingSale}
+        products={products}
       />
 
       <ConfirmDialog
