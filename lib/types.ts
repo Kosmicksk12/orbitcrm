@@ -121,6 +121,7 @@ export interface Sale {
   shop_id: string;
   client_name: string | null;
   client_document?: string | null;
+  client_phone?: string | null;
   total_cents: number;
   payment_method: PaymentMethod | null;
   created_at: string;

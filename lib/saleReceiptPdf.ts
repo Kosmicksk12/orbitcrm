@@ -8,7 +8,11 @@ const LINE = "#DCE1EC";
 
 /** Recibo para el cliente, con el mismo estilo del comprobante de garantía.
  * Nunca incluye costos ni ganancia. */
-export async function downloadSaleReceiptPdf(sale: Sale, shopName: string, clientId = "") {
+export async function downloadSaleReceiptPdf(
+  sale: Sale,
+  shopName: string,
+  client: { name: string; document: string; phone: string }
+) {
   const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({ format: "a4", compress: true, putOnlyUsedFonts: true });
   const printable = (value: string) => value.replace(/\s+/g, " ").replace(/[^\x20-\xFF]/g, "").trim();
@@ -37,13 +41,17 @@ export async function downloadSaleReceiptPdf(sale: Sale, shopName: string, clien
     doc.setFont("helvetica", "bold").setFontSize(11).setTextColor(INK);
     doc.text(doc.splitTextToSize(value, 74)[0] ?? "-", x, y + 6);
   };
-  field("Fecha de compra", printable(formatDate(sale.created_at)), 26, 74);
-  field("Cliente", printable(sale.client_name ?? "") || "Sin nombre", 108, 74);
-  field("Método de pago", method ?? "Sin registrar", 26, 90);
-  if (printable(clientId)) field("Cédula", printable(clientId), 108, 90);
+  const fields: [string, string][] = [
+    ["Fecha de compra", printable(formatDate(sale.created_at))],
+    ["Cliente", printable(client.name) || "Sin nombre"],
+    ["Método de pago", method ?? "Sin registrar"],
+  ];
+  if (printable(client.document)) fields.push(["Cédula", printable(client.document)]);
+  if (printable(client.phone)) fields.push(["Teléfono", printable(client.phone)]);
+  fields.forEach(([label, value], i) => field(label, value, i % 2 === 0 ? 26 : 108, 74 + Math.floor(i / 2) * 16));
 
   // Productos
-  let y = 108;
+  let y = 74 + Math.ceil(fields.length / 2) * 16 + 2;
   const ensureSpace = (height: number) => {
     if (y + height > 280) {
       doc.addPage();

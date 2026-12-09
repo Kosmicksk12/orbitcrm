@@ -18,7 +18,7 @@ import { cn, formatCurrency, formatDateTime } from "@/lib/utils";
 import { getSaleCost } from "@/lib/financialSummary";
 import { reportMonthKey, reportRange, shiftReportMonth } from "@/lib/reportingPeriod";
 import { EditSaleModal, type EditSalePayload } from "./EditSaleModal";
-import { ReceiptModal } from "./ReceiptModal";
+import { ReceiptModal, type ReceiptClientDetails } from "./ReceiptModal";
 
 interface CartLine {
   key: string;
@@ -255,24 +255,30 @@ export function SalesPageClient() {
     refreshSales();
   }
 
-  async function handleReceipt(sale: Sale, clientId: string) {
+  async function handleReceipt(sale: Sale, details: ReceiptClientDetails) {
     try {
       const { downloadSaleReceiptPdf } = await import("@/lib/saleReceiptPdf");
-      await downloadSaleReceiptPdf(sale, shopName, clientId);
+      await downloadSaleReceiptPdf(sale, shopName, details);
       setReceiptSale(null);
     } catch {
       toast({ title: "No se pudo descargar el recibo", description: "Intenta de nuevo.", variant: "danger" });
       return;
     }
 
-    // El recibo ya se descargó: si guardar la cédula falla, solo se avisa.
-    if (readOnly || clientId === (sale.client_document ?? "")) return;
-    const { error: err } = await supabase.rpc("set_sale_client_document", {
+    // El recibo ya se descargó: si guardar los datos falla, solo se avisa.
+    const unchanged =
+      details.name === (sale.client_name ?? "") &&
+      details.document === (sale.client_document ?? "") &&
+      details.phone === (sale.client_phone ?? "");
+    if (readOnly || unchanged) return;
+    const { error: err } = await supabase.rpc("set_sale_client_details", {
       p_sale_id: sale.id,
-      p_document: clientId,
+      p_name: details.name,
+      p_document: details.document,
+      p_phone: details.phone,
     });
     if (err) {
-      toast({ title: "No se pudo guardar la cédula", description: err.message, variant: "danger" });
+      toast({ title: "No se pudieron guardar los datos del cliente", description: err.message, variant: "danger" });
       return;
     }
     refreshSales();
