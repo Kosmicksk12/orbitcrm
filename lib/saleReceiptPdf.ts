@@ -11,7 +11,7 @@ const LINE = "#DCE1EC";
 export async function downloadSaleReceiptPdf(
   sale: Sale,
   shopName: string,
-  client: { name: string; document: string; phone: string }
+  client: { name: string; document: string; phone: string; warranties: Record<string, string> }
 ) {
   const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({ format: "a4", compress: true, putOnlyUsedFonts: true });
@@ -68,16 +68,18 @@ export async function downloadSaleReceiptPdf(
   for (const item of sale.sale_items ?? []) {
     doc.setFont("helvetica", "normal").setFontSize(11);
     const name: string[] = doc.splitTextToSize(printable(item.product_name) || "Producto", 90);
-    const height = name.length * 5 + (item.quantity > 1 ? 5 : 0) + 4;
+    const warranty = printable(client.warranties[item.id] ?? "");
+    const subLines: string[] = [];
+    if (item.quantity > 1) subLines.push(`${money(item.unit_price_cents)} c/u`);
+    if (warranty) subLines.push(`Garantía: ${warranty}`);
+    const height = name.length * 5 + subLines.length * 4.5 + 4;
     ensureSpace(height);
     doc.setTextColor(INK);
     doc.text(name, 26, y);
     doc.text(String(item.quantity), 130, y, { align: "right" });
     doc.text(money(item.unit_price_cents * item.quantity), 184, y, { align: "right" });
-    if (item.quantity > 1) {
-      doc.setFontSize(9).setTextColor(MUTED);
-      doc.text(`${money(item.unit_price_cents)} c/u`, 26, y + name.length * 5);
-    }
+    doc.setFontSize(9).setTextColor(MUTED);
+    subLines.forEach((line, i) => doc.text(doc.splitTextToSize(line, 100)[0], 26, y + name.length * 5 + i * 4.5));
     y += height;
   }
 

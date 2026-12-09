@@ -113,6 +113,7 @@ export interface SaleItem {
   unit_cost_cents: number;
   quantity: number;
   subtotal_cents: number;
+  warranty?: string | null;
 }
 
 export interface Sale {

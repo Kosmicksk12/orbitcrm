@@ -10,6 +10,8 @@ export interface ReceiptClientDetails {
   name: string;
   document: string;
   phone: string;
+  /** Garantía escrita a mano, por id de ítem de la venta. */
+  warranties: Record<string, string>;
 }
 
 /** Datos del cliente que salen en el recibo; se pueden editar y quedan guardados con la venta. */
@@ -26,11 +28,16 @@ export function ReceiptModal({
     name: sale?.client_name ?? "",
     document: sale?.client_document ?? "",
     phone: sale?.client_phone ?? "",
+    warranties: Object.fromEntries((sale?.sale_items ?? []).map((i) => [i.id, i.warranty ?? ""])),
   });
   const [loading, setLoading] = useState(false);
 
-  function update<K extends keyof ReceiptClientDetails>(key: K, value: string) {
+  function update(key: "name" | "document" | "phone", value: string) {
     setDetails((d) => ({ ...d, [key]: value }));
+  }
+
+  function updateWarranty(itemId: string, value: string) {
+    setDetails((d) => ({ ...d, warranties: { ...d.warranties, [itemId]: value } }));
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -42,6 +49,7 @@ export function ReceiptModal({
         name: details.name.trim(),
         document: details.document.trim(),
         phone: details.phone.trim(),
+        warranties: Object.fromEntries(Object.entries(details.warranties).map(([id, w]) => [id, w.trim()])),
       });
     } finally {
       setLoading(false);
@@ -53,7 +61,7 @@ export function ReceiptModal({
       open={!!sale}
       onClose={onClose}
       title="Datos del recibo"
-      description="Completa o corrige los datos del cliente. Quedan guardados con la venta."
+      description="Completa o corrige los datos del cliente y la garantía de cada producto. Quedan guardados con la venta."
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <FieldWrapper label="Nombre del cliente" htmlFor="receipt-client-name">
@@ -87,6 +95,23 @@ export function ReceiptModal({
             />
           </FieldWrapper>
         </div>
+        {(sale?.sale_items ?? []).length > 0 && (
+          <div className="space-y-2">
+            <p className="text-sm font-medium text-ink dark:text-ink-dark">Garantía por producto</p>
+            {(sale?.sale_items ?? []).map((item) => (
+              <FieldWrapper key={item.id} label={item.product_name} htmlFor={`receipt-warranty-${item.id}`}>
+                <Input
+                  id={`receipt-warranty-${item.id}`}
+                  value={details.warranties[item.id] ?? ""}
+                  onChange={(e) => updateWarranty(item.id, e.target.value)}
+                  placeholder="Ej. 3 meses, 30 días, sin garantía"
+                  maxLength={60}
+                  autoComplete="off"
+                />
+              </FieldWrapper>
+            ))}
+          </div>
+        )}
         <div className="flex justify-end gap-3">
           <Button type="button" variant="secondary" onClick={onClose} disabled={loading}>
             Cancelar

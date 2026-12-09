@@ -269,13 +269,15 @@ export function SalesPageClient() {
     const unchanged =
       details.name === (sale.client_name ?? "") &&
       details.document === (sale.client_document ?? "") &&
-      details.phone === (sale.client_phone ?? "");
+      details.phone === (sale.client_phone ?? "") &&
+      (sale.sale_items ?? []).every((i) => (details.warranties[i.id] ?? "") === (i.warranty ?? ""));
     if (readOnly || unchanged) return;
     const { error: err } = await supabase.rpc("set_sale_client_details", {
       p_sale_id: sale.id,
       p_name: details.name,
       p_document: details.document,
       p_phone: details.phone,
+      p_warranties: (sale.sale_items ?? []).map((i) => ({ id: i.id, warranty: details.warranties[i.id] ?? "" })),
     });
     if (err) {
       toast({ title: "No se pudieron guardar los datos del cliente", description: err.message, variant: "danger" });
