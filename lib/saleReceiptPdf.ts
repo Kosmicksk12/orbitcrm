@@ -1,13 +1,13 @@
 import { PAYMENT_METHODS, type Sale } from "@/lib/types";
 import { formatCurrency, formatDate } from "@/lib/utils";
 
-const ACCENT = "#2647E0";
-const INK = "#14233B";
-const MUTED = "#526279";
-const LINE = "#DCE1EC";
+const ACCENT = "#2647CB";
+const INK = "#132343";
+const MUTED = "#4A5B74";
+const LINE = "#DCE3F0";
+const TINT = "#EEF3FF";
 
-/** Recibo para el cliente, con el mismo estilo del comprobante de garantía.
- * Nunca incluye costos ni ganancia. */
+/** Genera el comprobante PDF para entregar al cliente. No muestra costos ni ganancias. */
 export async function downloadSaleReceiptPdf(
   sale: Sale,
   shopName: string,
@@ -17,82 +17,115 @@ export async function downloadSaleReceiptPdf(
   const doc = new jsPDF({ format: "a4", compress: true, putOnlyUsedFonts: true });
   const printable = (value: string) => value.replace(/\s+/g, " ").replace(/[^\x20-\xFF]/g, "").trim();
   const money = (cents: number) => printable(formatCurrency(cents));
-  const number = sale.id.slice(0, 8).toUpperCase();
-  const method = PAYMENT_METHODS.find((m) => m.id === sale.payment_method)?.label;
+  const reference = sale.id.slice(0, 8).toUpperCase();
+  const shop = printable(shopName).slice(0, 160) || "Danivo CRM";
+  const date = printable(formatDate(sale.created_at));
+  const method = PAYMENT_METHODS.find((item) => item.id === sale.payment_method)?.label ?? "Sin registrar";
 
-  doc.setProperties({ title: `Recibo de venta ${number}`, creator: "Danivo CRM" });
+  doc.setProperties({ title: `Recibo de venta ${reference}`, creator: "Danivo CRM" });
 
-  // Encabezado azul
-  doc.setFillColor(ACCENT);
-  doc.roundedRect(18, 18, 174, 32, 4, 4, "F");
-  doc.setTextColor("#FFFFFF").setFont("helvetica", "bold").setFontSize(18);
-  doc.text(doc.splitTextToSize(printable(shopName) || "Danivo CRM", 158)[0], 26, 33);
-  doc.setFont("helvetica", "normal").setFontSize(11);
-  doc.text("Comprobante de venta", 26, 41);
+  // Encabezado de marca, referencia y fecha.
+  doc.setFillColor(ACCENT).roundedRect(16, 16, 3, 27, 1, 1, "F");
+  doc.setTextColor(MUTED).setFont("helvetica", "bold").setFontSize(9);
+  doc.text("COMPROBANTE DE VENTA", 23, 22);
+  doc.setTextColor(INK).setFontSize(20);
+  const shopLines: string[] = doc.splitTextToSize(shop, 116).slice(0, 2);
+  doc.text(shopLines, 23, 33, { lineHeightFactor: 1.06 });
+  doc.setTextColor(ACCENT).setFontSize(10).text(`N.º ${reference}`, 194, 22, { align: "right" });
+  doc.setTextColor(MUTED).setFont("helvetica", "normal").setFontSize(9.5);
+  doc.text(date, 194, 30, { align: "right" });
 
-  doc.setFont("courier", "bold").setFontSize(10).setTextColor(MUTED);
-  doc.text(`N.° ${number}`, 184, 60, { align: "right" });
-  doc.setDrawColor(LINE).line(26, 65, 184, 65);
-
-  // Datos en dos columnas
-  const field = (label: string, value: string, x: number, y: number) => {
-    doc.setFont("helvetica", "normal").setFontSize(10).setTextColor(MUTED);
-    doc.text(label, x, y);
-    doc.setFont("helvetica", "bold").setFontSize(11).setTextColor(INK);
-    doc.text(doc.splitTextToSize(value, 74)[0] ?? "-", x, y + 6);
+  let y = shopLines.length > 1 ? 49 : 44;
+  const field = (label: string, value: string, x: number, baseline: number, width: number) => {
+    doc.setFont("helvetica", "bold").setFontSize(8).setTextColor(MUTED);
+    doc.text(label, x, baseline);
+    doc.setFont("helvetica", "normal").setFontSize(10).setTextColor(INK);
+    doc.text(doc.splitTextToSize(value, width).slice(0, 2), x, baseline + 5, { lineHeightFactor: 1.15 });
   };
-  const fields: [string, string][] = [
-    ["Fecha de compra", printable(formatDate(sale.created_at))],
-    ["Cliente", printable(client.name) || "Sin nombre"],
-    ["Método de pago", method ?? "Sin registrar"],
-  ];
-  if (printable(client.document)) fields.push(["Cédula", printable(client.document)]);
-  if (printable(client.phone)) fields.push(["Teléfono", printable(client.phone)]);
-  fields.forEach(([label, value], i) => field(label, value, i % 2 === 0 ? 26 : 108, 74 + Math.floor(i / 2) * 16));
 
-  // Productos
-  let y = 74 + Math.ceil(fields.length / 2) * 16 + 2;
-  const ensureSpace = (height: number) => {
-    if (y + height > 280) {
-      doc.addPage();
-      y = 20;
-    }
+  // Datos del cliente y pago.
+  const customer = printable(client.name) || "Sin nombre registrado";
+  const contact = [
+    printable(client.document) && `Cédula: ${printable(client.document)}`,
+    printable(client.phone) && `Teléfono: ${printable(client.phone)}`,
+  ].filter(Boolean);
+  const cardHeight = contact.length ? 40 : 25;
+  doc.setFillColor(TINT).roundedRect(16, y, 178, cardHeight, 3, 3, "F");
+  field("CLIENTE", customer, 21, y + 7, 81);
+  field("MÉTODO DE PAGO", method, 111, y + 7, 77);
+  if (contact.length) field("DATOS DEL CLIENTE", contact.join("   |   "), 21, y + 26, 168);
+  y += cardHeight + 9;
+
+  const pageBreak = () => {
+    doc.addPage();
+    doc.setTextColor(INK).setFont("helvetica", "bold").setFontSize(10);
+    doc.text(`Comprobante de venta · ${reference}`, 16, 19);
+    y = 25;
   };
-  doc.setFont("helvetica", "normal").setFontSize(10).setTextColor(MUTED);
-  doc.text("Producto", 26, y);
-  doc.text("Cant.", 130, y, { align: "right" });
-  doc.text("Valor", 184, y, { align: "right" });
-  doc.line(26, y + 3, 184, y + 3);
-  y += 10;
+  const tableHeader = () => {
+    doc.setFillColor(TINT).roundedRect(16, y, 178, 9, 1.5, 1.5, "F");
+    doc.setTextColor(MUTED).setFont("helvetica", "bold").setFontSize(8);
+    doc.text("PRODUCTO", 21, y + 6);
+    doc.text("CANT.", 123, y + 6, { align: "right" });
+    doc.text("PRECIO UNIT.", 157, y + 6, { align: "right" });
+    doc.text("IMPORTE", 190, y + 6, { align: "right" });
+    y += 10;
+  };
 
-  for (const item of sale.sale_items ?? []) {
-    doc.setFont("helvetica", "normal").setFontSize(11);
-    const name: string[] = doc.splitTextToSize(printable(item.product_name) || "Producto", 90);
-    const warranty = printable(client.warranties[item.id] ?? "");
-    const subLines: string[] = [];
-    if (item.quantity > 1) subLines.push(`${money(item.unit_price_cents)} c/u`);
-    if (warranty) subLines.push(`Garantía: ${warranty}`);
-    const height = name.length * 5 + subLines.length * 4.5 + 4;
-    ensureSpace(height);
-    doc.setTextColor(INK);
-    doc.text(name, 26, y);
-    doc.text(String(item.quantity), 130, y, { align: "right" });
-    doc.text(money(item.unit_price_cents * item.quantity), 184, y, { align: "right" });
-    doc.setFontSize(9).setTextColor(MUTED);
-    subLines.forEach((line, i) => doc.text(doc.splitTextToSize(line, 100)[0], 26, y + name.length * 5 + i * 4.5));
-    y += height;
+  tableHeader();
+  const items = sale.sale_items ?? [];
+  if (items.length === 0) {
+    doc.setTextColor(MUTED).setFont("helvetica", "normal").setFontSize(9.5);
+    doc.text("Detalle de productos no disponible.", 21, y + 5);
+    y += 12;
   }
 
-  // Total
-  ensureSpace(40);
-  doc.setDrawColor(LINE).roundedRect(26, y + 2, 158, 16, 3, 3, "S");
-  doc.setFont("helvetica", "normal").setFontSize(11).setTextColor(MUTED);
-  doc.text("Total", 32, y + 12);
-  doc.setFont("courier", "bold").setFontSize(14).setTextColor(INK);
-  doc.text(money(sale.total_cents), 178, y + 12, { align: "right" });
+  for (const item of items) {
+    const productName = printable(item.product_name).slice(0, 400) || "Producto";
+    doc.setFont("helvetica", "bold").setFontSize(9.5);
+    const names: string[] = doc.splitTextToSize(productName, 91);
+    const warranty = printable(client.warranties[item.id] ?? "");
+    doc.setFont("helvetica", "normal").setFontSize(8.5);
+    const warranties: string[] = warranty ? doc.splitTextToSize(`Garantía: ${warranty}`, 91) : [];
+    const rowHeight = 6 + names.length * 4.3 + warranties.length * 4;
+    if (y + rowHeight > 270) {
+      pageBreak();
+      tableHeader();
+    }
+
+    doc.setTextColor(INK).setFont("helvetica", "bold").setFontSize(9.5);
+    doc.text(names, 21, y + 5, { lineHeightFactor: 1.2 });
+    doc.setFont("helvetica", "normal").setFontSize(9);
+    doc.text(String(item.quantity), 123, y + 5, { align: "right" });
+    doc.text(money(item.unit_price_cents), 157, y + 5, { align: "right" });
+    doc.text(money(item.subtotal_cents), 190, y + 5, { align: "right" });
+    if (warranties.length) {
+      doc.setFontSize(8.5).setTextColor(MUTED);
+      doc.text(warranties, 21, y + 5 + names.length * 4.3, { lineHeightFactor: 1.25 });
+    }
+    y += rowHeight;
+    doc.setDrawColor(LINE).line(16, y, 194, y);
+  }
+
+  // Total destacado y pie con numeración para impresión.
+  y += 9;
+  if (y + 35 > 276) pageBreak();
+  doc.setFillColor(TINT).roundedRect(16, y, 178, 25, 3, 3, "F");
+  doc.setFont("helvetica", "bold").setFontSize(10).setTextColor(MUTED);
+  doc.text("TOTAL", 23, y + 15);
+  doc.setFont("courier", "bold").setFontSize(15).setTextColor(INK);
+  doc.text(money(sale.total_cents), 187, y + 15, { align: "right" });
 
   doc.setFont("helvetica", "normal").setFontSize(9).setTextColor(MUTED);
-  doc.text("¡Gracias por su compra! Conserve este comprobante.", 105, y + 32, { align: "center" });
+  doc.text("Gracias por su compra. Conserve este comprobante.", 105, y + 34, { align: "center" });
+  const pages = doc.getNumberOfPages();
+  for (let page = 1; page <= pages; page++) {
+    doc.setPage(page);
+    doc.setDrawColor(LINE).line(16, 280, 194, 280);
+    doc.setFont("helvetica", "normal").setFontSize(8).setTextColor(MUTED);
+    doc.text("Valores en pesos colombianos (COP)", 16, 286);
+    doc.text(`${page} / ${pages}`, 194, 286, { align: "right" });
+  }
 
-  doc.save(`recibo-${number}.pdf`);
+  doc.save(`recibo-${reference}.pdf`);
 }

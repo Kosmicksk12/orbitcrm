@@ -61,7 +61,7 @@ export function ReceiptModal({
       open={!!sale}
       onClose={onClose}
       title="Datos del recibo"
-      description="Completa o corrige los datos del cliente y la garantía de cada producto. Quedan guardados con la venta."
+      description="Los datos quedan guardados con la venta. Descargarás un PDF listo para imprimir y entregar."
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <FieldWrapper label="Nombre del cliente" htmlFor="receipt-client-name">
@@ -117,7 +117,7 @@ export function ReceiptModal({
             Cancelar
           </Button>
           <Button type="submit" loading={loading}>
-            Descargar recibo
+            Descargar PDF para imprimir
           </Button>
         </div>
       </form>
